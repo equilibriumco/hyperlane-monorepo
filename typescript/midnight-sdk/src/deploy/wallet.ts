@@ -17,9 +17,12 @@ import {
   WalletFacade,
   WalletSeeds,
   createKeystore,
+  isInsufficientDustForFeeError,
   mergeWalletEntries,
 } from '@midnightntwrk/wallet-sdk';
 import type { FacadeState, UnshieldedAddress } from '@midnightntwrk/wallet-sdk';
+
+import { sleep } from '@hyperlane-xyz/utils';
 
 // The wallet SDK drives indexer subscriptions off a global WebSocket, which
 // Node does not have.
@@ -39,6 +42,9 @@ export interface WalletEndpoints {
  * large deploy needs more, and `MIDNIGHT_MIN_DUST_SPECKS` raises the bar.
  */
 const DUST_FEE_OVERHEAD_SPECKS = 300_000_000_000_000n;
+
+/** How long fee setup waits for DUST before failing with what to do instead. */
+const DUST_WAIT_LIMIT_MS = 5 * 60_000;
 
 /** DUST a wallet must hold before a transaction can be balanced. */
 export function minimumDustSpecks(): bigint {
@@ -147,37 +153,124 @@ export async function getUnshieldedAddress(
 }
 
 /**
- * Throw unless the wallet holds enough DUST to pay a fee. NIGHT generates DUST
- * at a fixed rate up to a cap, both proportional to the amount held, so someone
- * short of DUST either waits or funds more NIGHT — the error reports both rates
- * so they can tell which.
+ * Wait until the wallet holds enough DUST to pay a fee. NIGHT generates DUST at
+ * a fixed rate up to a cap, both proportional to the amount held, so when that
+ * is further off than `DUST_WAIT_LIMIT_MS` the error says whether to retry
+ * later or fund more NIGHT.
  */
-export async function assertDustForFees(ctx: WalletContext): Promise<void> {
-  const state = await waitForSync(ctx);
-  const held = state.dust.balance(new Date());
+export async function waitForDustForFees(
+  ctx: WalletContext,
+  log: (message: string) => void,
+): Promise<void> {
   const needed = minimumDustSpecks();
-  if (held >= needed) return;
-
   const params = ledger.LedgerParameters.initialParameters().dust;
-  const night = state.unshielded.balances[ledger.nativeToken().raw] ?? 0n;
-  const cap = night * params.nightDustRatio;
-  const ratePerSec = night * params.generationDecayRate;
-  const advice =
-    cap < needed
-      ? 'fund it with more NIGHT'
-      : `retry in ~${(needed - held + ratePerSec - 1n) / ratePerSec}s`;
-  throw new Error(
-    `not enough DUST to pay fees: holds ${held} specks, needs ${needed}. ` +
-      `${night} micro-NIGHT generates ${ratePerSec} specks/s up to ${cap} — ${advice}.`,
+  const deadline = Date.now() + DUST_WAIT_LIMIT_MS;
+  for (;;) {
+    const state = await waitForSync(ctx);
+    const held = state.dust.balance(new Date());
+    if (held >= needed) return;
+
+    const night = state.unshielded.balances[ledger.nativeToken().raw] ?? 0n;
+    const cap = night * params.nightDustRatio;
+    const ratePerSec = night * params.generationDecayRate;
+    const waitSecs =
+      cap < needed ? undefined : (needed - held + ratePerSec - 1n) / ratePerSec;
+    if (
+      waitSecs === undefined ||
+      Date.now() + Number(waitSecs) * 1000 > deadline
+    ) {
+      const advice =
+        waitSecs === undefined
+          ? 'fund it with more NIGHT'
+          : `retry in ~${waitSecs}s`;
+      throw new Error(
+        `not enough DUST to pay fees: holds ${held} specks, needs ${needed}. ` +
+          `${night} micro-NIGHT generates ${ratePerSec} specks/s up to ${cap} — ${advice}.`,
+      );
+    }
+    log(`waiting ~${waitSecs}s for DUST to cover fees`);
+    await sleep(Number(waitSecs) * 1000);
+  }
+}
+
+// Registering spends the NIGHT and creates it again, so until the wallet syncs
+// the block that holds the registration it may show no NIGHT or the old coins.
+async function waitForRegistration(ctx: WalletContext): Promise<void> {
+  await Rx.firstValueFrom(
+    ctx.wallet.state().pipe(
+      Rx.filter(
+        (s) =>
+          s.isSynced &&
+          (s.unshielded.balances[ledger.nativeToken().raw] ?? 0n) > 0n &&
+          s.unshielded.availableCoins.every(
+            (coin) => coin.meta.registeredForDustGeneration,
+          ),
+      ),
+      Rx.timeout({
+        first: DUST_WAIT_LIMIT_MS,
+        with: () =>
+          Rx.throwError(
+            () =>
+              new Error(
+                `wallet has not synced its DUST registration after ` +
+                  `${DUST_WAIT_LIMIT_MS / 1000}s; rerun once the indexer catches up`,
+              ),
+          ),
+      }),
+    ),
   );
 }
 
+// A first registration pays its own fee from the DUST its NIGHT has generated
+// so far, so NIGHT that has just arrived cannot register yet.
+async function registrationRecipe(
+  ctx: WalletContext,
+  unregistered: FacadeState['unshielded']['availableCoins'],
+  log: (message: string) => void,
+) {
+  const register = () =>
+    ctx.wallet.registerNightUtxosForDustGeneration(
+      unregistered,
+      ctx.unshieldedKeystore.getPublicKey(),
+      (payload) => ctx.unshieldedKeystore.signDataAsync(payload),
+    );
+  try {
+    return await register();
+  } catch (error) {
+    if (!isInsufficientDustForFeeError(error)) throw error;
+    const { estimate } = error;
+    if (
+      estimate._tag === 'Unreachable' ||
+      Number(estimate.seconds) * 1000 > DUST_WAIT_LIMIT_MS
+    ) {
+      const advice =
+        estimate._tag === 'Unreachable'
+          ? 'fund it with more NIGHT'
+          : `retry in ~${estimate.seconds}s`;
+      throw new Error(
+        `not enough DUST to register the wallet NIGHT for DUST generation: ` +
+          `the fee is ${error.fee} specks, its NIGHT has generated ` +
+          `${error.claimableFeePayment} — ${advice}.`,
+      );
+    }
+    log(
+      `waiting ~${estimate.seconds}s for the wallet NIGHT to cover the DUST registration fee`,
+    );
+    await ctx.wallet.waitForGeneratedDust(unregistered, error.fee, {
+      timeoutMs: Number(estimate.seconds) * 1000 + 60_000,
+    });
+    return register();
+  }
+}
+
 /**
- * Register the wallet's unregistered NIGHT UTXOs for DUST generation.
- * Idempotent, and still throws when the balance is short: registration only
- * starts generation, and DUST accrues over time rather than on submission.
+ * Register the wallet's unregistered NIGHT UTXOs for DUST generation, then wait
+ * for enough DUST to pay a fee. Idempotent.
  */
-export async function registerNightForDust(ctx: WalletContext): Promise<void> {
+export async function registerNightForDust(
+  ctx: WalletContext,
+  log: (message: string) => void,
+): Promise<void> {
   const state = await waitForSync(ctx);
 
   const unregistered = state.unshielded.availableCoins.filter(
@@ -185,14 +278,14 @@ export async function registerNightForDust(ctx: WalletContext): Promise<void> {
   );
 
   if (unregistered.length > 0) {
-    const recipe = await ctx.wallet.registerNightUtxosForDustGeneration(
-      unregistered,
-      ctx.unshieldedKeystore.getPublicKey(),
-      (payload) => ctx.unshieldedKeystore.signDataAsync(payload),
-    );
+    const recipe = await registrationRecipe(ctx, unregistered, log);
     const finalized = await ctx.wallet.finalizeRecipe(recipe);
     await ctx.wallet.submitTransaction(finalized);
+    log(
+      'registered the wallet NIGHT for DUST; waiting for the wallet to sync it',
+    );
+    await waitForRegistration(ctx);
   }
 
-  await assertDustForFees(ctx);
+  await waitForDustForFees(ctx, log);
 }
