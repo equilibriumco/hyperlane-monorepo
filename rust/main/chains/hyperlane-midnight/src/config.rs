@@ -5,7 +5,9 @@ use url::Url;
 
 /// How long a delivery, announcement or balance read may run in the submitter
 /// before it is killed, unless `MIDNIGHT_SUBMIT_TIMEOUT_SECS` says otherwise.
-pub const DEFAULT_SUBMIT_TIMEOUT: Duration = Duration::from_secs(1800);
+/// Hours, since each syncs the wallet first and a sync from the start of the
+/// chain grows with the chain.
+pub const DEFAULT_SUBMIT_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60);
 
 /// Midnight connection configuration.
 #[derive(Clone, Debug)]

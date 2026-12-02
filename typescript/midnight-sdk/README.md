@@ -261,9 +261,9 @@ on disk.
   keys, all three saved in `owner-state.json`, which is only fit for a local
   devnet.
 - **MIDNIGHT_SUBMIT_TIMEOUT_SECS=\<seconds>**: how long an agent lets a
-  delivery, an announcement or a balance read run, 1800 unless set. Each syncs
-  the wallet first, so raise it when a sync from the start of the chain no
-  longer fits.
+  delivery, an announcement or a balance read run, 14400 unless set. Each
+  syncs the wallet first, and a sync from the start of the chain grows with
+  the chain, so raise it when one no longer fits.
 
 ## Setup
 
