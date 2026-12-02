@@ -557,7 +557,7 @@ export class MidnightSigner
           `submitting transactions (fees are paid in DUST generated from NIGHT)`,
       );
     }
-    await registerNightForDust(ctx);
+    await registerNightForDust(ctx, defaultLog);
   }
 
   private providersFor(name: MidnightContractName): Promise<ContractProviders> {
