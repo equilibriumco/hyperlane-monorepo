@@ -260,9 +260,10 @@ on disk.
   maintenance key. Unset, the committee is the deploy key plus two sampled
   keys, all three saved in `owner-state.json`, which is only fit for a local
   devnet.
-- **MIDNIGHT_SUBMIT_TIMEOUT_SECS=\<seconds>**: submit timeout. The default is
-  well below the time an inbound delivery proof takes, so raise it when running
-  agents.
+- **MIDNIGHT_SUBMIT_TIMEOUT_SECS=\<seconds>**: how long an agent lets a
+  delivery, an announcement or a balance read run, 1800 unless set. Each syncs
+  the wallet first, so raise it when a sync from the start of the chain no
+  longer fits.
 
 ## Setup
 

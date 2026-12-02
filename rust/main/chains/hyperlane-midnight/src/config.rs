@@ -3,8 +3,8 @@ use std::time::Duration;
 use hyperlane_core::U256;
 use url::Url;
 
-/// How long a delivery or announcement may run in the submitter before it is
-/// killed, unless `MIDNIGHT_SUBMIT_TIMEOUT_SECS` says otherwise.
+/// How long a delivery, announcement or balance read may run in the submitter
+/// before it is killed, unless `MIDNIGHT_SUBMIT_TIMEOUT_SECS` says otherwise.
 pub const DEFAULT_SUBMIT_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// Midnight connection configuration.
@@ -24,7 +24,7 @@ pub struct ConnectionConf {
     /// message to its payment. Zero (the default) reports no estimate, which
     /// leaves that policy permissive.
     pub delivery_gas: U256,
-    /// How long the heavy `submit` and `announce` calls may run.
+    /// How long a `submit`, `announce` or `balance` call may run.
     pub submit_timeout: Duration,
 }
 
