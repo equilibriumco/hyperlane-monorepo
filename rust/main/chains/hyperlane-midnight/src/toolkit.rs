@@ -13,7 +13,6 @@ use crate::HyperlaneMidnightError;
 const DELIVERED_TIMEOUT: Duration = Duration::from_secs(30);
 const STORAGE_LOCATIONS_TIMEOUT: Duration = Duration::from_secs(60);
 const DRY_RUN_TIMEOUT: Duration = Duration::from_secs(60);
-const BALANCE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Matches the contract's `Bytes<480>` location buffer.
 pub const MAX_STORAGE_LOCATION_LEN: usize = 480;
@@ -131,7 +130,9 @@ pub struct WalletBalances {
 }
 
 /// Read the sidecar wallet's balances. Costs a wallet sync inside the
-/// subprocess, so callers should cache.
+/// subprocess, so callers should cache. A wallet with no saved state syncs
+/// from the start of the chain, as before a delivery, so the read gets the
+/// same time limit.
 pub async fn query_wallet_balance(
     ctx: &ToolkitContext,
     address: Option<&str>,
@@ -140,7 +141,7 @@ pub async fn query_wallet_balance(
         op: "balance",
         address,
     };
-    let raw = run_submitter(ctx, &request, BALANCE_TIMEOUT).await?;
+    let raw = run_submitter(ctx, &request, ctx.submit_timeout).await?;
     let response: BalanceResponse =
         serde_json::from_str(&raw).map_err(|err| HyperlaneMidnightError::SubmitterMalformed {
             message: err.to_string(),
