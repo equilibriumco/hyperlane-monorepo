@@ -20,6 +20,8 @@ const DEPLOY_COMMAND = 'deploy';
 
 const FAILED = 'registry address check failed';
 
+const LOCAL_DEVNET_NETWORK_ID = 'undeployed';
+
 // Registry core address fields that carry a known-list address, in report
 // order. The night contract is the Midnight mailbox and its merkle tree hook.
 const MIDNIGHT_FIELDS: [string, string][] = [
@@ -209,13 +211,25 @@ export async function knownAddressesMiddleware(
   if (positional.includes(DEPLOY_COMMAND) || !argv.context) return;
   // Only a registry that serves a Midnight chain is checked, so commands on
   // other chains behave as upstream's.
-  const servesMidnight = Object.values(argv.context.chainMetadata).some(
+  const midnightChains = Object.values(argv.context.chainMetadata).filter(
     (metadata) => metadata.protocol === ProtocolType.Midnight,
   );
-  if (!servesMidnight) return;
+  if (midnightChains.length === 0) return;
 
   const knownListPath = process.env[KNOWN_ADDRESSES_ENV];
   if (!knownListPath) {
+    // A local devnet's addresses change with every reset; any other
+    // network's must be on a known list.
+    const offDevnet = midnightChains.find(
+      (metadata) => metadata.midnightNetworkId !== LOCAL_DEVNET_NETWORK_ID,
+    );
+    if (offDevnet) {
+      throw new Error(
+        `${FAILED}: ${KNOWN_ADDRESSES_ENV} is not set, so the registry's addresses for ${offDevnet.name} cannot be checked. ` +
+          "Point it at the deployment's known address list; only a local devnet " +
+          `(midnightNetworkId '${LOCAL_DEVNET_NETWORK_ID}') runs without one`,
+      );
+    }
     warnYellow(
       `Registry addresses were not checked against a known list (${KNOWN_ADDRESSES_ENV} is unset)`,
     );

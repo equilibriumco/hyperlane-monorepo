@@ -109,10 +109,11 @@ changes the validator sets and the field below. See
   the validators. Write the zero address; `core read` reports night's owner,
   which is accepted too. Any other value is refused.
 - **maxTransferAmount**: per-transfer limit in local NIGHT units, as a decimal
-  string or number. `0` or unset at deploy means no limit. With a different
-  value, `core apply` changes it through night's owner-only setter; left out
-  of the config, the deployed limit stays as it is. `core read` reports it as
-  a decimal string.
+  string or number. `0` means no limit. `core deploy` refuses a config without
+  it, so no night is deployed unlimited by omission. With a different value,
+  `core apply` changes it through night's owner-only setter; left out of the
+  config there, the deployed limit stays as it is. `core read` reports it as a
+  decimal string.
 - **requiredHook**: an `interchainGasPaymaster` block here is the IGP that
   `core deploy` deploys beside night. A gas price or exchange rate of zero, or
   above 2^64 - 1, is refused before anything is deployed, and the deploy
@@ -210,7 +211,9 @@ with a Midnight chain are checked, so nothing changes for other chains:
   The core addresses of the two chains the file names, the route's token on
   each and the remote token's ISM must match one deployment entry (a `null`
   field in the entry is skipped), or the command stops with
-  `registry address check failed: ...`. Unset, the command warns once that the
+  `registry address check failed: ...`. Unset, the command stops the same way
+  when the registry serves a Midnight chain on any network but a local devnet
+  (`midnightNetworkId: undeployed`); on a local devnet it warns once that the
   addresses were not checked.
 - **knownAddresses** (`HYP_KNOWNADDRESSES=\<path>`): the same check in the
   relayer and the validator at startup, on the core addresses of those chains
@@ -218,8 +221,14 @@ with a Midnight chain are checked, so nothing changes for other chains:
   `remoteDeployBlock`, the block the route's token on the other chain was
   deployed in, an agent that loads that chain also stops when its
   `index.from` is later: it would never see a transfer made before it. Unset,
-  an agent with a Midnight chain warns that the addresses were not checked.
-  The scraper does not check.
+  an agent with a Midnight chain does not start, unless the chain's
+  `midnightNetworkId` is `undeployed`, a local devnet: there it warns that the
+  addresses were not checked. A Midnight chain off the devnet must also be the
+  one the list names. The scraper does not check.
+- **deliveryGas**: with `onChainFeeQuoting` in its `gasPaymentEnforcement`, the
+  relayer does not start while a Midnight chain it delivers to has no
+  `deliveryGas`: the figure would be zero and a message would pass whatever it
+  paid.
 
 `core deploy` and `warp deploy` create new addresses, so they do not check;
 after a Midnight deploy, add the addresses to the known list from the deploy

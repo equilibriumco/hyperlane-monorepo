@@ -26,10 +26,19 @@ function isIgpBlock(hook: unknown): hook is IgpBlock {
 // before anything is sent.
 export function assertCoreDeployConfig(config: {
   owner?: string;
+  maxTransferAmount?: string | number;
   defaultHook?: unknown;
   requiredHook?: unknown;
 }): void {
   assertOwnerKept('night', config.owner);
+  // Left out, night would be deployed with no limit and nobody would have
+  // chosen that.
+  if (config.maxTransferAmount === undefined) {
+    throw new Error(
+      'maxTransferAmount is missing from the core config: set the most one ' +
+        "transfer may move, in local NIGHT units, or '0' for no limit",
+    );
+  }
   for (const hook of [config.defaultHook, config.requiredHook]) {
     if (!isIgpBlock(hook)) continue;
     assertOwnerKept('the IGP', hook.owner);

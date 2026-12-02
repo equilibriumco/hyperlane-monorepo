@@ -8,6 +8,7 @@ import { assertCoreDeployConfig } from './core-deploy-config.js';
 function coreConfig(igp: Record<string, unknown> = {}) {
   return {
     owner: ZERO_ADDRESS_HEX_32,
+    maxTransferAmount: '1000000000',
     defaultHook: { type: 'merkleTreeHook' },
     requiredHook: {
       type: 'interchainGasPaymaster',
@@ -34,6 +35,16 @@ describe('assertCoreDeployConfig', () => {
     expect(() => assertCoreDeployConfig(coreConfig({ owner }))).to.throw(
       "the IGP's owner cannot be changed",
     );
+  });
+
+  it('refuses a config that does not say the transfer limit', () => {
+    const { maxTransferAmount: _, ...noLimit } = coreConfig();
+    expect(() => assertCoreDeployConfig(noLimit)).to.throw(
+      'maxTransferAmount is missing from the core config',
+    );
+    expect(() =>
+      assertCoreDeployConfig({ ...coreConfig(), maxTransferAmount: '0' }),
+    ).not.to.throw();
   });
 
   it('refuses IGP values the IGP would refuse after night is deployed', () => {

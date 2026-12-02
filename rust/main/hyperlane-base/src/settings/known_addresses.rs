@@ -8,6 +8,8 @@ use tracing::warn;
 
 use hyperlane_core::{HyperlaneDomainProtocol, H160, H256};
 
+#[cfg(feature = "midnight")]
+use super::chains::ChainConnectionConf;
 use super::{base::Settings, chains::CoreContractAddresses};
 
 const FAILED: &str = "registry address check failed";
@@ -67,9 +69,19 @@ pub struct LoadedAddress {
 
 impl Settings {
     /// Checks the chain config against the list named by `knownAddresses`.
-    /// Unset means no check, with a warning when a Midnight chain is loaded.
+    /// A Midnight chain that is not a local devnet must be on the list, so
+    /// without one the agent does not start. On a local devnet, unset means
+    /// no check and a warning.
     pub fn check_known_addresses(&self) -> Result<()> {
+        let must_be_listed = self.midnight_chains_off_the_devnet();
         let Some(path) = &self.known_addresses else {
+            if let Some(chain) = must_be_listed.first() {
+                bail!(
+                    "{FAILED}: knownAddresses is not set, so the addresses of {chain} cannot be \
+                     checked. Point it at the deployment's known address list; only a local \
+                     devnet (midnightNetworkId `undeployed`) runs without one"
+                );
+            }
             // Agents with no Midnight chain log what upstream's do.
             if self
                 .chains
@@ -83,9 +95,38 @@ impl Settings {
             return Ok(());
         };
         let known = read_known_addresses(path)?;
+        if let Some(chain) = must_be_listed
+            .iter()
+            .find(|chain| **chain != known.midnight.chain_name)
+        {
+            bail!(
+                "{FAILED}: the known list is for \"{}\", so the addresses of {chain} would not \
+                 be checked",
+                known.midnight.chain_name
+            );
+        }
         let loaded = self.loaded_addresses(&known)?;
         let deployment = compare_known_addresses(&loaded, &known)?;
         self.check_remote_index_from(&known, deployment)
+    }
+
+    /// The loaded Midnight chains that are not a local devnet, by name.
+    fn midnight_chains_off_the_devnet(&self) -> Vec<&str> {
+        #[cfg(feature = "midnight")]
+        let mut chains: Vec<&str> = self
+            .chains
+            .values()
+            .filter_map(|conf| match &conf.connection {
+                ChainConnectionConf::Midnight(connection) if !connection.is_local_devnet() => {
+                    Some(conf.domain.name())
+                }
+                _ => None,
+            })
+            .collect();
+        #[cfg(not(feature = "midnight"))]
+        let mut chains: Vec<&str> = Vec::new();
+        chains.sort_unstable();
+        chains
     }
 
     /// An agent that starts reading the remote chain after the block the
@@ -408,20 +449,68 @@ mod test {
         assert!(!logs_contain("knownAddresses is unset"));
     }
 
+    // The August chains with `midnight1` as a real Midnight chain on `network`.
     #[cfg(feature = "midnight")]
-    #[test]
-    #[tracing_test::traced_test]
-    fn unset_setting_warns_with_a_midnight_chain() {
+    fn august_chains_on(network: Option<&str>) -> Value {
         let mut chains = august_chains();
         chains["midnight1"]["protocol"] = json!("midnight");
         chains["midnight1"]["gatewayurls"] =
             json!([{ "http": "http://localhost:8088/api/v3/graphql" }]);
         chains["midnight1"]["toolkitpath"] = json!(std::env::current_exe().unwrap());
         chains["midnight1"]["nativetoken"] = json!({ "decimals": 6 });
-        parse_settings(chains, None)
+        if let Some(network) = network {
+            chains["midnight1"]["midnightnetworkid"] = json!(network);
+        }
+        chains
+    }
+
+    #[cfg(feature = "midnight")]
+    #[test]
+    #[tracing_test::traced_test]
+    fn unset_setting_warns_on_a_local_devnet() {
+        parse_settings(august_chains_on(Some("undeployed")), None)
             .check_known_addresses()
             .unwrap();
         assert!(logs_contain("knownAddresses is unset"));
+    }
+
+    #[cfg(feature = "midnight")]
+    #[test]
+    fn unset_setting_fails_off_the_local_devnet() {
+        for network in [Some("preview"), None] {
+            let error = parse_settings(august_chains_on(network), None)
+                .check_known_addresses()
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.starts_with(
+                    "registry address check failed: knownAddresses is not set, so the addresses of midnight1 cannot be checked"
+                ),
+                "{error}"
+            );
+        }
+    }
+
+    #[cfg(feature = "midnight")]
+    #[test]
+    fn fails_when_the_list_is_for_another_midnight_chain() {
+        let mut list = known_list();
+        list["midnight"]["chainName"] = json!("midnight2");
+        let error = check(august_chains_on(Some("preview")), &list)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "registry address check failed: the known list is for \"midnight2\", so the addresses of midnight1 would not be checked"
+        );
+        // On a local devnet the chain is not held to the list.
+        check(august_chains_on(Some("undeployed")), &list).unwrap();
+    }
+
+    #[cfg(feature = "midnight")]
+    #[test]
+    fn passes_off_the_local_devnet_with_its_list() {
+        check(august_chains_on(Some("preview")), &known_list()).unwrap();
     }
 
     #[test]
