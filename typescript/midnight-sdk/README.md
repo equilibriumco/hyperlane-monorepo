@@ -144,7 +144,9 @@ The SDK applies the same rules in `WarpCore.validateRecipient`, so a transfer
 built without the CLI gets them too. The Midnight token adapter applies the EVM
 rules as well, and also takes the 32-byte zero-padded form of an EVM address,
 which `WarpCore.validateRecipient` refuses. The transaction builder refuses an
-all-zero recipient on every route.
+all-zero recipient on every route. It gets a domain number and 32 bytes, so it
+cannot tell what kind of address the destination takes: code that calls it
+directly has to pass an EVM address as 12 zero bytes and then the address.
 
 ## Transfers out at the same time
 
@@ -214,7 +216,9 @@ with a Midnight chain are checked, so nothing changes for other chains:
   `registry address check failed: ...`. Unset, the command stops the same way
   when the registry serves a Midnight chain on any network but a local devnet
   (`midnightNetworkId: undeployed`); on a local devnet it warns once that the
-  addresses were not checked.
+  addresses were not checked. A file written for another Midnight chain than
+  one the registry serves stops the command too, since that chain's addresses
+  would go unchecked.
 - **knownAddresses** (`HYP_KNOWNADDRESSES=\<path>`): the same check in the
   relayer and the validator at startup, on the core addresses of those chains
   in the config the agent will actually use. When the matching entry records

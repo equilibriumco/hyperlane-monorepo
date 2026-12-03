@@ -365,6 +365,46 @@ describe('knownAddressesMiddleware', () => {
     expect(await knownAddressesMiddleware(argv({ test4 }))).to.equal(undefined);
   });
 
+  describe('with a list for another Midnight chain', () => {
+    // The registry matches the list, and serves a second Midnight chain.
+    function withOther(midnightNetworkId?: string) {
+      return {
+        _: ['warp', 'read'],
+        context: {
+          registry: registry({ addresses: augustRegistry }),
+          chainMetadata: {
+            ...chainMetadata,
+            midnight2: {
+              domainId: 4321,
+              protocol: ProtocolType.Midnight,
+              midnightNetworkId,
+            },
+          },
+        } as unknown as CommandContext,
+      };
+    }
+
+    it('stops a command, since that chain would go unchecked', async () => {
+      for (const network of ['preview', undefined]) {
+        let error: Error | undefined;
+        try {
+          await knownAddressesMiddleware(withOther(network));
+        } catch (e) {
+          error = e as Error;
+        }
+        expect(error?.message).to.equal(
+          'registry address check failed: the known list is for "midnight1", so the registry\'s addresses for midnight2 would not be checked',
+        );
+      }
+    });
+
+    it('lets a command through when that chain is a local devnet', async () => {
+      expect(await knownAddressesMiddleware(withOther('undeployed'))).to.equal(
+        undefined,
+      );
+    });
+  });
+
   describe('with no list set', () => {
     function on(midnightNetworkId?: string) {
       return {

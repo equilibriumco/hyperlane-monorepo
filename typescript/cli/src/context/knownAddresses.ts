@@ -189,11 +189,33 @@ export async function loadRegistryAddresses(
   return loaded;
 }
 
+// A local devnet's addresses change with every reset; any other network's
+// must be on the known list.
+function midnightChainsOffTheDevnet(
+  chainMetadata: ChainMap<ChainMetadata>,
+): string[] {
+  return Object.entries(chainMetadata)
+    .filter(
+      ([, metadata]) =>
+        metadata.protocol === ProtocolType.Midnight &&
+        metadata.midnightNetworkId !== LOCAL_DEVNET_NETWORK_ID,
+    )
+    .map(([chain]) => chain);
+}
+
 export async function checkRegistryAddresses(
   context: Pick<CommandContext, 'registry' | 'chainMetadata'>,
   knownListPath: string,
 ): Promise<void> {
   const known = KnownAddressesSchema.parse(readJson(knownListPath));
+  const unlisted = midnightChainsOffTheDevnet(context.chainMetadata).find(
+    (chain) => chain !== known.midnight.chainName,
+  );
+  if (unlisted) {
+    throw new Error(
+      `${FAILED}: the known list is for "${known.midnight.chainName}", so the registry's addresses for ${unlisted} would not be checked`,
+    );
+  }
   const loaded = await loadRegistryAddresses(
     context.registry,
     context.chainMetadata,
@@ -218,14 +240,10 @@ export async function knownAddressesMiddleware(
 
   const knownListPath = process.env[KNOWN_ADDRESSES_ENV];
   if (!knownListPath) {
-    // A local devnet's addresses change with every reset; any other
-    // network's must be on a known list.
-    const offDevnet = midnightChains.find(
-      (metadata) => metadata.midnightNetworkId !== LOCAL_DEVNET_NETWORK_ID,
-    );
+    const [offDevnet] = midnightChainsOffTheDevnet(argv.context.chainMetadata);
     if (offDevnet) {
       throw new Error(
-        `${FAILED}: ${KNOWN_ADDRESSES_ENV} is not set, so the registry's addresses for ${offDevnet.name} cannot be checked. ` +
+        `${FAILED}: ${KNOWN_ADDRESSES_ENV} is not set, so the registry's addresses for ${offDevnet} cannot be checked. ` +
           "Point it at the deployment's known address list; only a local devnet " +
           `(midnightNetworkId '${LOCAL_DEVNET_NETWORK_ID}') runs without one`,
       );
