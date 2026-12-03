@@ -148,28 +148,40 @@ all-zero recipient on every route.
 ## Transfers out at the same time
 
 A transfer out of Midnight reads night's message counter, and its gas payment
-the IGP's payment counter. When two senders build on the same state, the node
-takes one and refuses the other. When the first is already in a block, the
+the IGP's payment counter. When two senders build on the same state, only one
+goes through. How the other one ends depends on the chain's limits.
+
+On a local devnet with raised limits the call fits the part of a transaction
+the node runs before taking it. When the first is already in a block, the
 node refuses the second on submit with `Custom error: 104`. It never left the
 node, so it spent no NIGHT and no fee.
 
-The SDK, and so `warp send`, builds a transfer or gas payment refused this way
-again once the indexer serves the new state, and sends it again, up to four
-sends in all. Each resend is a new proof and prints a line:
+On preview the call does not fit that part. It rides in the part that can
+fail after the fee is taken, and the node does not run that part first. The
+second transaction lands and the chain records it as failed: its fee is spent,
+and the call and the NIGHT sent with it move nothing.
+
+The SDK, and so `warp send`, builds a transfer or gas payment that ended
+either way again once the indexer serves the new state, and sends it again,
+up to four sends in all. Each resend is a new proof, and on preview a new
+fee, and prints one of these lines:
 
 ```text
 midnight: transferRemote was refused (Invalid Transaction: Custom error: 104): another transaction changed <night> first, so nothing was spent. Building it again on the new state (send 2 of 4).
+midnight: transferRemote failed on chain (recorded on chain as FailFallible, transaction <id>): most likely another transaction changed <night> first. It moved nothing, and its fee was spent. Building it again on the new state (send 2 of 4).
 ```
 
-If the fourth send is refused too, or the indexer still serves the old state
-three minutes after a refusal, the send stops with the node's error.
+If the fourth send ends the same way, or the indexer serves no newer state of
+the contract three minutes after a send failed, the send stops with that
+send's error.
 
-When both were waiting in the node's pool, the node drops one with
-`TransactionInvalidError` and no reason. Other nodes may already have it, and
-a fork can still put it in a block, so the SDK does not send it again: check
-that it did not land before sending it again. A gas payment that follows a
-transfer still gets the SDK's usual retry, which first checks whether a
-payment landed.
+When both were waiting in the node's pool on raised limits, the node drops one
+with `TransactionInvalidError` and no reason. Other nodes may already have it,
+and a fork can still put it in a block, so the SDK does not send it again:
+check that it did not land before sending it again. On preview two sent in the
+same moment both land in one block, and the one recorded as failed is sent
+again like any other. A gas payment that follows a transfer still gets the
+SDK's usual retry, which first checks whether a payment landed.
 
 ## Pause and fund
 
