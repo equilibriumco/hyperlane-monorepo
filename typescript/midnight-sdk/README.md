@@ -110,10 +110,11 @@ changes the validator sets and the field below. See
   which is accepted too. Any other value is refused.
 - **maxTransferAmount**: per-transfer limit in local NIGHT units, as a decimal
   string or number. `0` means no limit. `core deploy` refuses a config without
-  it, so no night is deployed unlimited by omission. With a different value,
-  `core apply` changes it through night's owner-only setter; left out of the
-  config there, the deployed limit stays as it is. `core read` reports it as a
-  decimal string.
+  it before it sends anything, and so does a night deploy made through this
+  package without the CLI, so no night is deployed unlimited by omission. With
+  a different value, `core apply` changes it through night's owner-only
+  setter; left out of the config there, the deployed limit stays as it is.
+  `core read` reports it as a decimal string.
 - **requiredHook**: an `interchainGasPaymaster` block here is the IGP that
   `core deploy` deploys beside night. A gas price or exchange rate of zero, or
   above 2^64 - 1, is refused before anything is deployed, and the deploy
@@ -143,10 +144,16 @@ EVM router mints an outbound one to the last 20 bytes, and neither refunds.
 The SDK applies the same rules in `WarpCore.validateRecipient`, so a transfer
 built without the CLI gets them too. The Midnight token adapter applies the EVM
 rules as well, and also takes the 32-byte zero-padded form of an EVM address,
-which `WarpCore.validateRecipient` refuses. The transaction builder refuses an
-all-zero recipient on every route. It gets a domain number and 32 bytes, so it
-cannot tell what kind of address the destination takes: code that calls it
-directly has to pass an EVM address as 12 zero bytes and then the address.
+which `WarpCore.validateRecipient` refuses.
+
+The transaction builder, `getRemoteTransferTransaction` in this package, takes
+the recipient as 32 bytes and refuses an all-zero one on every route. A domain
+number does not say what kind of address the destination takes, so the caller
+names the destination's protocol in `destinationProtocol`, and the builder
+refuses to build without it. Toward an EVM chain it refuses 32 bytes whose
+first 12 are not zero. The token adapter passes the protocol from the chain
+metadata, and `unknown` for a destination it has no metadata for, which gets
+only the rules of every route.
 
 ## Transfers out at the same time
 

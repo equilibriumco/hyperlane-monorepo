@@ -119,7 +119,7 @@ describe('Midnight mailbox writer', () => {
       });
 
       const [mailbox, receipts] = await writer.create({
-        config: mailboxConfig(routingIsm),
+        config: { ...mailboxConfig(routingIsm), maxTransferAmount: '0' },
       });
 
       // localDomain, then the constructor's one origin.
@@ -168,6 +168,20 @@ describe('Midnight mailbox writer', () => {
       expect(
         await writer.update({ ...mailbox, config: mailboxConfig(routingIsm) }),
       ).to.eql([]);
+    });
+
+    it('refuses a config without the transfer limit, with nothing deployed', async () => {
+      const night = new SimulatedNight();
+      const { signer, deployed } = simulatedSigner(night);
+      const writer = new MidnightMailboxWriter(night, NIGHT_METADATA, signer);
+      const routingIsm = await newRoutingIsm(night, {
+        [ANVIL2]: multisigOf([0, 1, 2], 2),
+      });
+
+      expect(
+        await rejectionOf(writer.create({ config: mailboxConfig(routingIsm) })),
+      ).to.include('maxTransferAmount is missing from the config');
+      expect(deployed.constructorArgs).to.equal(undefined);
     });
 
     it('refuses an ISM that is not a routing ISM of multisigs', async () => {

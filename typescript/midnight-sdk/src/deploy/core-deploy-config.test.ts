@@ -40,7 +40,7 @@ describe('assertCoreDeployConfig', () => {
   it('refuses a config that does not say the transfer limit', () => {
     const { maxTransferAmount: _, ...noLimit } = coreConfig();
     expect(() => assertCoreDeployConfig(noLimit)).to.throw(
-      'maxTransferAmount is missing from the core config',
+      'maxTransferAmount is missing from the config',
     );
     expect(() =>
       assertCoreDeployConfig({ ...coreConfig(), maxTransferAmount: '0' }),

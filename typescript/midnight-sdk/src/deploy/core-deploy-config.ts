@@ -4,6 +4,8 @@ import {
 } from '../hook/hook-artifact-manager.js';
 import { assertOwnerKept } from '../utils/errors.js';
 
+import { parseMaxTransferAmount } from './night-args.js';
+
 type OracleRates = { gasPrice: string; tokenExchangeRate: string };
 
 interface IgpBlock {
@@ -31,14 +33,7 @@ export function assertCoreDeployConfig(config: {
   requiredHook?: unknown;
 }): void {
   assertOwnerKept('night', config.owner);
-  // Left out, night would be deployed with no limit and nobody would have
-  // chosen that.
-  if (config.maxTransferAmount === undefined) {
-    throw new Error(
-      'maxTransferAmount is missing from the core config: set the most one ' +
-        "transfer may move, in local NIGHT units, or '0' for no limit",
-    );
-  }
+  parseMaxTransferAmount(config.maxTransferAmount);
   for (const hook of [config.defaultHook, config.requiredHook]) {
     if (!isIgpBlock(hook)) continue;
     assertOwnerKept('the IGP', hook.owner);

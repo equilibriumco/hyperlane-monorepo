@@ -1,6 +1,7 @@
 ---
 '@hyperlane-xyz/cli': patch
 '@hyperlane-xyz/midnight-sdk': patch
+'@hyperlane-xyz/sdk': patch
 ---
 
 On a Midnight chain that is not a local devnet, a command stops when
@@ -8,4 +9,13 @@ On a Midnight chain that is not a local devnet, a command stops when
 addresses were not checked, and when the list is for another Midnight chain
 than one the registry serves. `core deploy` refuses a config without
 `maxTransferAmount`, so night is not deployed with no limit by omission; `0`
-still means no limit. Other protocols are not affected.
+still means no limit. A night deploy through the Midnight SDK refuses such a
+config too.
+
+The Midnight SDK's transfer builder takes the destination's protocol in
+`destinationProtocol` and refuses to build without it. Toward an EVM chain it
+refuses a recipient whose first 12 bytes are not zero, which the destination
+cannot mint to. The Midnight token adapter passes the protocol from the chain
+metadata.
+
+Other protocols are not affected.
