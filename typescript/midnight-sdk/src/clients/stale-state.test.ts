@@ -1,9 +1,12 @@
+import { TxFailedError } from '@midnight-ntwrk/midnight-js-contracts';
+import { FailEntirely, FailFallible } from '@midnight-ntwrk/midnight-js-types';
 import { expect } from 'chai';
 
 import {
-  staleStateRefusal,
-  sendWithStaleStateResend,
+  type StaleStateFailure,
   type StaleStateResendDeps,
+  sendWithStaleStateResend,
+  staleStateFailure,
 } from './stale-state.js';
 
 const REDACTED =
@@ -20,25 +23,58 @@ const DROPPED_FROM_POOL =
   `${REDACTED}: (FiberFailure) SubmissionError: Transaction submission error: SubmissionError: ` +
   'Transaction submission error: TransactionInvalidError: Transaction is invalid and was rejected by the node';
 
-describe('staleStateRefusal', () => {
+const REFUSED: StaleStateFailure = {
+  reason: 'Invalid Transaction: Custom error: 104',
+  landed: false,
+};
+
+// What midnight-js throws for a call the chain recorded as `status`.
+function recorded(status: string): Error {
+  const record = { status, txId: 'aa11', txHash: 'bb22', blockHeight: 7 };
+  return new TxFailedError('call', record as never, {
+    circuitId: 'transferRemote',
+  });
+}
+
+const FAILED_ON_CHAIN: StaleStateFailure = {
+  reason: 'recorded on chain as FailFallible, transaction aa11',
+  landed: true,
+};
+
+describe('staleStateFailure', () => {
   it('takes the refusal on submit, error 104', () => {
-    expect(staleStateRefusal(new Error(REFUSED_ON_SUBMIT))).to.equal(
-      'Invalid Transaction: Custom error: 104',
+    expect(staleStateFailure(new Error(REFUSED_ON_SUBMIT))).to.deep.equal(
+      REFUSED,
     );
+  });
+
+  it('takes a call the chain recorded as failed with its fee kept', () => {
+    expect(staleStateFailure(recorded(FailFallible))).to.deep.equal(
+      FAILED_ON_CHAIN,
+    );
+  });
+
+  it('finds the recorded failure in a cause', () => {
+    const err = new Error('flattened', { cause: recorded(FailFallible) });
+    expect(staleStateFailure(err)).to.deep.equal(FAILED_ON_CHAIN);
+  });
+
+  it('leaves a transaction recorded as failed entirely alone', () => {
+    expect(staleStateFailure(recorded(FailEntirely))).to.be.undefined;
   });
 
   // Other nodes may hold a transaction this node dropped, and a fork can still
   // put it in a block.
   it('leaves a transaction dropped from the pool as invalid alone', () => {
-    expect(staleStateRefusal(new Error(DROPPED_FROM_POOL))).to.be.undefined;
+    expect(staleStateFailure(new Error(DROPPED_FROM_POOL))).to.be.undefined;
   });
 
   it('finds the refusal in a cause', () => {
     const cause = new Error(
       'RpcError: 1010: Invalid Transaction: Custom error: 104',
     );
-    expect(staleStateRefusal(new Error(REDACTED, { cause }))).to.equal(
-      'Invalid Transaction: Custom error: 104',
+    expect(staleStateFailure(new Error(REDACTED, { cause }))).to.deep.equal(
+      REFUSED,
     );
   });
 
@@ -47,7 +83,7 @@ describe('staleStateRefusal', () => {
       const err = new Error(
         `${REDACTED}: RpcError: 1010: Invalid Transaction: Custom error: ${code}`,
       );
-      expect(staleStateRefusal(err), String(code)).to.be.undefined;
+      expect(staleStateFailure(err), String(code)).to.be.undefined;
     }
   });
 
@@ -56,14 +92,14 @@ describe('staleStateRefusal', () => {
     const err = new Error(
       `${REDACTED}: TransactionDroppedError: Transaction got dropped, the mempool likely is full and network congested`,
     );
-    expect(staleStateRefusal(err)).to.be.undefined;
+    expect(staleStateFailure(err)).to.be.undefined;
   });
 
   it('leaves failures that are not refusals alone', () => {
-    expect(staleStateRefusal(new Error('Failed to prove: socket hang up'))).to
+    expect(staleStateFailure(new Error('Failed to prove: socket hang up'))).to
       .be.undefined;
-    expect(staleStateRefusal('Custom error: 104')).to.be.undefined;
-    expect(staleStateRefusal(undefined)).to.be.undefined;
+    expect(staleStateFailure('Custom error: 104')).to.be.undefined;
+    expect(staleStateFailure(undefined)).to.be.undefined;
   });
 });
 
@@ -76,7 +112,7 @@ describe('sendWithStaleStateResend', () => {
       send: 0,
       mark: 0,
       sleep: 0,
-      refused: [] as Array<[number, string]>,
+      resent: [] as Array<[number, StaleStateFailure]>,
     };
     let clock = 0;
     const deps: StaleStateResendDeps<string> = {
@@ -90,7 +126,7 @@ describe('sendWithStaleStateResend', () => {
         clock += ms;
       },
       now: () => clock,
-      onRefused: (send, refusal) => calls.refused.push([send, refusal]),
+      onResend: (send, failure) => calls.resent.push([send, failure]),
     };
     return { calls, deps };
   }
@@ -104,7 +140,7 @@ describe('sendWithStaleStateResend', () => {
     const { calls, deps } = harness([ok('tx')], ['a']);
     expect(await sendWithStaleStateResend(deps)).to.equal('tx');
     expect(calls.send).to.equal(1);
-    expect(calls.refused).to.deep.equal([]);
+    expect(calls.resent).to.deep.equal([]);
   });
 
   it('builds again once the indexer serves a newer state', async () => {
@@ -115,9 +151,7 @@ describe('sendWithStaleStateResend', () => {
     );
     expect(await sendWithStaleStateResend(deps)).to.equal('tx');
     expect(calls.send).to.equal(2);
-    expect(calls.refused).to.deep.equal([
-      [1, 'Invalid Transaction: Custom error: 104'],
-    ]);
+    expect(calls.resent).to.deep.equal([[1, REFUSED]]);
     expect(calls.sleep).to.equal(1);
   });
 
@@ -130,6 +164,21 @@ describe('sendWithStaleStateResend', () => {
     expect(calls.sleep).to.equal(0);
   });
 
+  it('builds again after a call the chain recorded as failed', async () => {
+    const { calls, deps } = harness(
+      [
+        async () => {
+          throw recorded(FailFallible);
+        },
+        ok('tx'),
+      ],
+      ['a', 'b'],
+    );
+    expect(await sendWithStaleStateResend(deps)).to.equal('tx');
+    expect(calls.send).to.equal(2);
+    expect(calls.resent).to.deep.equal([[1, FAILED_ON_CHAIN]]);
+  });
+
   it('does not send again after a drop from the pool', async () => {
     const { calls, deps } = harness(
       [fail(DROPPED_FROM_POOL), ok('tx')],
@@ -140,7 +189,7 @@ describe('sendWithStaleStateResend', () => {
       /TransactionInvalidError/,
     );
     expect(calls.send).to.equal(1);
-    expect(calls.refused).to.deep.equal([]);
+    expect(calls.resent).to.deep.equal([]);
   });
 
   it('does not send again after any other failure', async () => {
@@ -165,14 +214,14 @@ describe('sendWithStaleStateResend', () => {
     ]);
     await expectRejection(sendWithStaleStateResend(deps), /Custom error: 104$/);
     expect(calls.send).to.equal(4);
-    expect(calls.refused.map(([send]) => send)).to.deep.equal([1, 2, 3]);
+    expect(calls.resent.map(([send]) => send)).to.deep.equal([1, 2, 3]);
   });
 
   it('gives up when the indexer keeps serving the refused state', async () => {
     const { calls, deps } = harness([fail(REFUSED_ON_SUBMIT), ok('tx')], ['a']);
     await expectRejection(
       sendWithStaleStateResend(deps),
-      /Custom error: 104 \(refused for a state that has changed, and the indexer still served the old one 0.03 s later/,
+      /Custom error: 104 \(the indexer served no newer state of the contract 0.03 s later, so it was not sent again\)$/,
     );
     expect(calls.send).to.equal(1);
   });

@@ -3,6 +3,7 @@ import * as path from 'node:path';
 
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import { findDeployedContract } from '@midnight-ntwrk/midnight-js-contracts';
+import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
 import { nativeToken } from '@midnightntwrk/ledger-v9';
 
 import type { ChainMetadataForAltVM } from '@hyperlane-xyz/provider-sdk';
@@ -71,10 +72,11 @@ const PAY_FOR_GAS_RETRY_DELAY_MS = 1000;
 const PAY_FOR_GAS_SETTLE_MS_DEFAULT = 180_000;
 const PAY_FOR_GAS_POLL_MS = 3000;
 
-// A transfer out or a gas payment refused because another one changed the
-// contract first is built again on the new state, up to this many sends.
+// A transfer out or a gas payment that lost to another one changing the
+// contract first is built again on the new state, up to this many sends. On a
+// network where the loser lands as a failed transaction, each one pays a fee.
 const STALE_STATE_SENDS = 4;
-// How long the indexer gets to serve the state the refusal came from.
+// How long the indexer gets to serve the state the call lost to.
 const STALE_STATE_SETTLE_MS = 180_000;
 const STALE_STATE_POLL_MS = 3000;
 
@@ -375,11 +377,14 @@ export class MidnightSigner
       pollMs: STALE_STATE_POLL_MS,
       sleep,
       now: Date.now,
-      onRefused: (sent, refusal) =>
+      onResend: (sent, failure) =>
         defaultLog(
-          `${circuit} was refused (${refusal}): another transaction changed ${contractAddress} ` +
-            `first, so nothing was spent. Building it again on the new state ` +
-            `(send ${sent + 1} of ${STALE_STATE_SENDS}).`,
+          (failure.landed
+            ? `${circuit} failed on chain (${failure.reason}): most likely another ` +
+              `transaction changed ${contractAddress} first. It moved nothing, and its fee was spent. `
+            : `${circuit} was refused (${failure.reason}): another transaction changed ${contractAddress} ` +
+              `first, so nothing was spent. `) +
+            `Building it again on the new state (send ${sent + 1} of ${STALE_STATE_SENDS}).`,
         ),
     });
   }
@@ -557,7 +562,14 @@ export class MidnightSigner
           `submitting transactions (fees are paid in DUST generated from NIGHT)`,
       );
     }
-    await registerNightForDust(ctx, defaultLog);
+    await registerNightForDust(
+      ctx,
+      indexerPublicDataProvider({
+        queryURL: this.options.endpoints.indexer,
+        subscriptionURL: this.options.endpoints.indexerWs,
+      }),
+      defaultLog,
+    );
   }
 
   private providersFor(name: MidnightContractName): Promise<ContractProviders> {
