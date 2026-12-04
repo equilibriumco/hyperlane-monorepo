@@ -5,6 +5,10 @@ import type { ResolvedValidatorSet } from '../ism/validators.js';
 // contracts repo's Scale module before changing this.
 export const MESSAGE_DECIMALS = 18n;
 
+// NIGHT's own decimals. night seals them at deploy and scales every amount by
+// them, so no other value is deployed.
+export const NIGHT_DECIMALS = 6;
+
 const UINT128_MAX = (1n << 128n) - 1n;
 
 export interface NightConstructorInputs {

@@ -84,8 +84,9 @@ another ISM, is refused by `core deploy` and `core apply`.
 `core deploy` passes one origin's validators (the lowest domain id), the
 chain's `nativeToken.decimals` and one Midnight-only field to the night
 contract's constructor, then sets every other origin's validators through the
-owner, one transaction each. The decimals are fixed for good; `core apply`
-changes the validator sets and the field below. See
+owner, one transaction each. The decimals are fixed for good, so a chain
+whose `nativeToken.decimals` is not NIGHT's 6 is refused before anything is
+deployed; `core apply` changes the validator sets and the field below. See
 `typescript/cli/examples/midnight/core-config.yaml` for a full example.
 
 - **defaultIsm.domains**: `core apply` replaces the set of an origin whose
@@ -234,18 +235,22 @@ with a Midnight chain are checked, so nothing changes for other chains:
   `midnightDeployBlock`, the block night was deployed in, and
   `remoteDeployBlock`, the block the route's token on the other chain was
   deployed in. An agent stops when its `index.from` for either chain is
-  later: it would never see a transfer made before it. Off a local devnet it
-  also stops when the entry lacks the block of a chain it loads. Unset, an
-  agent with a Midnight chain does not start, unless the chain's
-  `midnightNetworkId` is `undeployed`, a local devnet: there it warns that the
-  addresses were not checked. A Midnight chain off the devnet must also be the
-  one the list names. The scraper does not check.
+  later: it would never see a transfer made before it. An agent with a
+  Midnight chain off a local devnet also stops when the entry lacks the block
+  of a chain it loads; one that loads only the other chain checks that block
+  only when the entry records it. Unset, an agent with a Midnight chain does
+  not start, unless the chain's `midnightNetworkId` is `undeployed`, a local
+  devnet: there it warns that the addresses were not checked. A Midnight chain
+  off the devnet must also be the one the list names. The scraper does not
+  check.
 - **The route, at start**: with a list, the relayer reads night's decimals and
-  the remote token's decimals and scale, and stops when 10^decimals x scale
-  differs, the rule `warp deploy` and `warp apply` check. It also reads each
-  IGP's rates for the other chain, and stops when a delivery of 100,000 gas
-  and its overhead costs under 0.000001 or over 10,000 of the token it is
-  paid in. Either stop starts with `route check failed`.
+  the remote token's decimals and scale, and stops when night's own decimals
+  are not NIGHT's 6, or when 10^decimals x scale differs, the rule
+  `warp deploy` and `warp apply` check. It also reads each IGP's rates for the
+  other chain, and stops when a delivery of 100,000 gas and its overhead costs
+  under 0.000001 or over 10,000 of the token it is paid in. A read of the
+  Midnight indexer that gets no answer within a minute stops it too. Each stop
+  starts with `route check failed`.
 - **deliveryGas**: with `onChainFeeQuoting` in its `gasPaymentEnforcement`, the
   relayer does not start while a Midnight chain it delivers to has no
   `deliveryGas`: the figure would be zero and a message would pass whatever it

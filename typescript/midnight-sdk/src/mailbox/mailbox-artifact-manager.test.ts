@@ -184,6 +184,33 @@ describe('Midnight mailbox writer', () => {
       expect(deployed.constructorArgs).to.equal(undefined);
     });
 
+    it('refuses chain metadata that gives NIGHT other decimals than 6, with nothing deployed', async () => {
+      const night = new SimulatedNight();
+      const { signer, deployed } = simulatedSigner(night);
+      const routingIsm = await newRoutingIsm(night, {
+        [ANVIL2]: multisigOf([0, 1, 2], 2),
+      });
+
+      for (const decimals of [0, 18]) {
+        const writer = new MidnightMailboxWriter(
+          night,
+          {
+            ...NIGHT_METADATA,
+            nativeToken: { decimals, symbol: 'NIGHT', name: 'NIGHT' },
+          },
+          signer,
+        );
+        expect(
+          await rejectionOf(
+            writer.create({
+              config: { ...mailboxConfig(routingIsm), maxTransferAmount: '0' },
+            }),
+          ),
+        ).to.include(`has nativeToken.decimals ${decimals}, but NIGHT has 6`);
+      }
+      expect(deployed.constructorArgs).to.equal(undefined);
+    });
+
     it('refuses an ISM that is not a routing ISM of multisigs', async () => {
       const night = new SimulatedNight();
       const { signer, deployed } = simulatedSigner(night);

@@ -1,6 +1,6 @@
 //! Startup checks for a relayer on a route with a Midnight chain.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use ethers::{
@@ -15,7 +15,10 @@ use hyperlane_base::{
     settings::{ChainConf, ChainConnectionConf},
     CoreMetrics,
 };
-use hyperlane_core::{ContractLocator, HyperlaneDomain, H256};
+use hyperlane_core::{
+    metrics::agent::decimals_by_protocol, ContractLocator, HyperlaneDomain,
+    HyperlaneDomainProtocol, H256,
+};
 use hyperlane_ethereum::{BuildableWithProvider, ConnectionConf as EvmConnectionConf};
 use hyperlane_midnight::{
     state_decode::{decode_igp_gas_data, decode_night_decimals, NightDecimals},
@@ -34,6 +37,8 @@ const TOKEN_EXCHANGE_RATE_SCALE: u64 = 10_000_000_000;
 /// whole tokens. Outside it, a rate or gas price was set at the wrong scale.
 const PRICE_FLOOR_PARTS: u64 = 1_000_000;
 const PRICE_CEILING_TOKENS: u64 = 10_000;
+/// How long the start waits for each read of the Midnight indexer.
+const INDEXER_READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 impl RelayerSettings {
     /// Fee quoting holds a message to the gas its delivery is reported to
@@ -121,6 +126,14 @@ impl RelayerSettings {
         let indexer = MidnightIndexerClient::new(midnight_connection.indexer_graphql_url.clone());
         let night_decimals = decode_night_decimals(&read_state(&indexer, night, "night").await?)
             .with_context(|| format!("{FAILED}: decoding night's decimals"))?;
+        if !night_holds_nights_decimals(night_decimals) {
+            bail!(
+                "{FAILED}: night {night:?} was deployed with {} decimals for NIGHT, which has {}, \
+                 so every amount it locks or releases is off by a power of ten",
+                night_decimals.local,
+                decimals_by_protocol(HyperlaneDomainProtocol::Midnight)
+            );
+        }
         let midnight_gas =
             decode_igp_gas_data(&read_state(&indexer, midnight_igp, "the Midnight IGP").await?)
                 .with_context(|| format!("{FAILED}: decoding the Midnight IGP's gas prices"))?;
@@ -203,10 +216,14 @@ fn evm_address(value: H256, key: &str) -> Result<Address> {
 }
 
 async fn read_state(indexer: &MidnightIndexerClient, address: H256, what: &str) -> Result<Vec<u8>> {
-    indexer
-        .contract_state(&format!("{address:x}"))
-        .await
-        .with_context(|| format!("{FAILED}: reading {what} {address:?} from the Midnight indexer"))
+    tokio::time::timeout(
+        INDEXER_READ_TIMEOUT,
+        indexer.contract_state(&format!("{address:x}")),
+    )
+    .await
+    .map_err(|_| eyre!("no answer within {} s", INDEXER_READ_TIMEOUT.as_secs()))
+    .and_then(|read| read.map_err(Into::into))
+    .with_context(|| format!("{FAILED}: reading {what} {address:?} from the Midnight indexer"))
 }
 
 /// The route's token and IGP on the EVM chain, read at start.
@@ -291,6 +308,11 @@ struct IgpGas {
     gas_limit: U256,
     gas_price: U256,
     exchange_rate: U256,
+}
+
+/// night seals NIGHT's decimals at deploy and scales every amount by them.
+fn night_holds_nights_decimals(night: NightDecimals) -> bool {
+    night.local == decimals_by_protocol(HyperlaneDomainProtocol::Midnight)
 }
 
 /// The CLI's rule for a route: 10^decimals x scale is the same for every
@@ -381,8 +403,10 @@ fn whole_tokens(amount: U256, decimals: u32) -> String {
 mod test {
     use std::io::Write;
 
+    use axum::{routing::post, Json, Router};
     use hyperlane_core::config::{ConfigPath, FromRawConf};
     use serde_json::{json, Value};
+    use tokio::sync::Notify;
 
     use super::super::RawRelayerSettings;
     use super::*;
@@ -457,6 +481,17 @@ mod test {
         local: 6,
         message: 18,
     };
+
+    #[test]
+    fn night_has_to_hold_nights_own_decimals() {
+        assert!(night_holds_nights_decimals(NIGHT_6_ON_18));
+        for local in [0, 18] {
+            assert!(!night_holds_nights_decimals(NightDecimals {
+                local,
+                message: 18
+            }));
+        }
+    }
 
     #[test]
     fn a_token_has_to_give_nights_message_amounts() {
@@ -549,7 +584,7 @@ mod test {
         assert_eq!(whole_tokens(U256::zero(), 6), "0");
     }
 
-    fn route_settings(list: &Value) -> (RelayerSettings, tempfile::NamedTempFile) {
+    fn route_settings(list: &Value, indexer: &str) -> (RelayerSettings, tempfile::NamedTempFile) {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(list.to_string().as_bytes()).unwrap();
         let night = format!("0x{}", "11".repeat(32));
@@ -563,7 +598,7 @@ mod test {
                     "chainid": 12340,
                     "protocol": "midnight",
                     "rpcurls": [{ "http": "http://localhost:9944" }],
-                    "gatewayurls": [{ "http": "http://localhost:8088/api/v3/graphql" }],
+                    "gatewayurls": [{ "http": indexer }],
                     "toolkitpath": std::env::current_exe().unwrap().to_str().unwrap(),
                     "nativetoken": { "decimals": 6 },
                     "midnightnetworkid": "undeployed",
@@ -617,13 +652,17 @@ mod test {
         })
     }
 
+    fn metrics() -> CoreMetrics {
+        CoreMetrics::new("relayer", 4000, prometheus::Registry::new()).unwrap()
+    }
+
+    const NO_INDEXER: &str = "http://localhost:8088/api/v3/graphql";
+
     #[tokio::test]
     async fn needs_every_route_address_before_reading_the_chains() {
-        let (settings, _file) = route_settings(&route_list(Value::Null));
+        let (settings, _file) = route_settings(&route_list(Value::Null), NO_INDEXER);
         let error = settings
-            .check_midnight_route(
-                &CoreMetrics::new("relayer", 4000, prometheus::Registry::new()).unwrap(),
-            )
+            .check_midnight_route(&metrics())
             .await
             .unwrap_err()
             .to_string();
@@ -632,12 +671,12 @@ mod test {
             "route check failed: deployment \"August 2026\" in the known list has no remote.tokenRouter"
         );
 
-        let (settings, _file) =
-            route_settings(&route_list(json!(format!("0x{}", "a2".repeat(32)))));
+        let (settings, _file) = route_settings(
+            &route_list(json!(format!("0x{}", "a2".repeat(32)))),
+            NO_INDEXER,
+        );
         let error = settings
-            .check_midnight_route(
-                &CoreMetrics::new("relayer", 4000, prometheus::Registry::new()).unwrap(),
-            )
+            .check_midnight_route(&metrics())
             .await
             .unwrap_err()
             .to_string();
@@ -645,5 +684,77 @@ mod test {
             error.starts_with("route check failed: remote.tokenRouter 0xa2a2"),
             "{error}"
         );
+    }
+
+    /// Serves `app` on a free local port as the Midnight indexer.
+    async fn indexer(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url
+    }
+
+    fn route_to_an_evm_token() -> Value {
+        route_list(json!("0x00000000000000000000000000000000000000a2"))
+    }
+
+    #[tokio::test]
+    async fn passes_a_devnet_night_and_reads_the_igp_next() {
+        // night's state from a devnet deployment: NIGHT's 6 decimals, 18 on the wire.
+        let night_state =
+            include_str!("../../../../chains/hyperlane-midnight/tests/fixtures/night-state.hex")
+                .trim();
+        let url = indexer(Router::new().route(
+            "/",
+            post(move |Json(request): Json<Value>| async move {
+                let state = (request["variables"]["address"] == "11".repeat(32))
+                    .then(|| json!({ "state": night_state }));
+                Json(json!({ "data": { "contractAction": state } }))
+            }),
+        ))
+        .await;
+        let (settings, _file) = route_settings(&route_to_an_evm_token(), &url);
+
+        let error = settings
+            .check_midnight_route(&metrics())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("route check failed: reading the Midnight IGP 0x2222"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stops_when_the_indexer_does_not_answer() {
+        let arrived = Arc::new(Notify::new());
+        let url = indexer(Router::new().route(
+            "/",
+            post({
+                let arrived = arrived.clone();
+                move || async move {
+                    arrived.notify_one();
+                    std::future::pending::<()>().await
+                }
+            }),
+        ))
+        .await;
+        let (settings, _file) = route_settings(&route_to_an_evm_token(), &url);
+        let metrics = metrics();
+
+        let (result, ()) = tokio::join!(settings.check_midnight_route(&metrics), async {
+            // Once the indexer holds the read, the clock runs ahead to the limit.
+            arrived.notified().await;
+            tokio::time::pause();
+        });
+        let error = result.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("route check failed: reading night 0x1111"),
+            "{error}"
+        );
+        assert_eq!(error.root_cause().to_string(), "no answer within 60 s");
     }
 }

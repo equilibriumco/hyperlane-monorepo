@@ -75,6 +75,7 @@ axum = { workspace = true, features = ["macros"] }
 http-body-util.workspace = true
 once_cell.workspace = true
 mockall.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tokio-test.workspace = true
 tower.workspace = true
 tracing-test.workspace = true
