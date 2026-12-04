@@ -8,6 +8,7 @@
  */
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 import type { MidnightContractName } from '../clients/contracts.js';
@@ -15,7 +16,8 @@ import { bytesToHex, hexToBytes } from '../utils/conversion.js';
 
 interface OwnerStateEntry {
   secretNonce: string;
-  instanceSalt: string;
+  // Only a deploy has one: an owner secret made for a transfer has none.
+  instanceSalt?: string;
 }
 
 interface OwnerStateFile {
@@ -25,6 +27,14 @@ interface OwnerStateFile {
   // deploy that handed maintenance to keys held elsewhere stores an empty
   // list; an entry written before committees holds one key, not a list.
   maintenanceSigningKeys: Record<string, unknown>;
+}
+
+/** The folder that holds a chain's owner secrets and private state here. */
+export function midnightStateDir(chain: string): string {
+  return (
+    process.env.MIDNIGHT_STATE_DIR ??
+    path.join(os.homedir(), '.hyperlane-midnight', chain)
+  );
 }
 
 export interface OwnerState {
@@ -84,6 +94,12 @@ export class OwnerStateStore {
     const all = this.load();
     const existing = all.contracts[contract];
     if (existing) {
+      if (!existing.instanceSalt) {
+        throw new Error(
+          `${this.file} holds an owner secret made for a transfer of ` +
+            `${contract}, not by a deploy. Deploy with another MIDNIGHT_STATE_DIR.`,
+        );
+      }
       return {
         secretNonce: hexToBytes(existing.secretNonce),
         instanceSalt: hexToBytes(existing.instanceSalt),
@@ -101,13 +117,30 @@ export class OwnerStateStore {
     return fresh;
   }
 
-  get(contract: MidnightContractName): OwnerState | null {
+  getSecretNonce(contract: MidnightContractName): Uint8Array | null {
     const entry = this.load().contracts[contract];
-    if (!entry) return null;
-    return {
-      secretNonce: hexToBytes(entry.secretNonce),
-      instanceSalt: hexToBytes(entry.instanceSalt),
-    };
+    return entry ? hexToBytes(entry.secretNonce) : null;
+  }
+
+  /**
+   * Owner secrets for ownership to be moved to. The folder must not hold
+   * owner state yet: a secret is never overwritten.
+   */
+  saveOwnerSecrets(
+    nonces: Partial<Record<MidnightContractName, Uint8Array>>,
+  ): void {
+    if (fs.existsSync(this.file)) {
+      throw new Error(
+        `${this.file} exists; owner secrets go into a folder that holds none yet`,
+      );
+    }
+    const state: OwnerStateFile = { contracts: {}, maintenanceSigningKeys: {} };
+    for (const [contract, nonce] of Object.entries(nonces)) {
+      state.contracts[contract as MidnightContractName] = {
+        secretNonce: bytesToHex(nonce),
+      };
+    }
+    this.save(state);
   }
 
   saveMaintenanceSigningKeys(

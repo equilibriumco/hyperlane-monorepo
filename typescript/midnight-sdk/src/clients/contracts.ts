@@ -7,6 +7,7 @@ import {
   type ConstructorResult,
 } from '@midnight-ntwrk/compact-runtime';
 
+import { userPkEither } from '../deploy/owner-state.js';
 import { createIgpWitnesses } from '../witnesses/igp-witnesses.js';
 import { createScaleWitnesses } from '../witnesses/scale-witnesses.js';
 
@@ -101,6 +102,65 @@ export function witnessesFor(
       return buildIgpWitnesses();
     case 'validator-announce':
       return buildVaWitnesses();
+  }
+}
+
+export const MIDNIGHT_CONTRACTS: readonly MidnightContractName[] = [
+  'night',
+  'igp',
+  'validator-announce',
+];
+
+/** The owner id `transferOwnership` takes for this coin public key and nonce. */
+export async function ownerIdOf(
+  contract: MidnightContractName,
+  owner: { coinPublicKey: Uint8Array; secretNonce: Uint8Array },
+): Promise<Uint8Array> {
+  const module = await loadContractModule(contract);
+  return module.pureCircuits.computeOwnerId(
+    userPkEither(owner.coinPublicKey),
+    owner.secretNonce,
+  );
+}
+
+// The probe below never lands, so any id other than zero will do.
+const PROBE_OWNER_ID = new Uint8Array(32).fill(1);
+
+/**
+ * Whether this coin public key and secret nonce pass the contract's owner
+ * check on this state. It runs `transferOwnership`, the owner-only circuit
+ * every contract has, locally: nothing is proved or sent.
+ */
+export async function passesOwnerCheck(
+  contract: MidnightContractName,
+  stateData: unknown,
+  owner: { coinPublicKey: Uint8Array; secretNonce: Uint8Array },
+): Promise<boolean> {
+  const module = await loadContractModule(contract);
+  const circuit = new module.Contract(witnessesFor(contract)).circuits
+    .transferOwnership;
+  try {
+    await circuit(
+      createCircuitContext({
+        circuitId: 'transferOwnership',
+        contractAddress: dummyContractAddress(),
+        coinPublicKeyOrZswapState: emptyZswapLocalState({
+          bytes: owner.coinPublicKey,
+        }),
+        contractState: stateData as never,
+        privateState: { secretNonce: owner.secretNonce },
+      }),
+      PROBE_OWNER_ID,
+    );
+    return true;
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      err.message.includes('ZOwnablePK: caller is not the owner')
+    ) {
+      return false;
+    }
+    throw err;
   }
 }
 

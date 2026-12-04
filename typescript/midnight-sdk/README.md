@@ -102,9 +102,8 @@ changes the validator sets and the field below. See
   `core apply`, `warp apply` and `hook apply`, for night and the IGP alike:
   the chain holds a commitment that changes with every ownership transfer, and
   a value here would be taken as a new owner id, which most likely nobody can
-  act as.
-  To hand the contracts over, hand over the deployer's key and its
-  `MIDNIGHT_STATE_DIR`.
+  act as. To hand a contract to a new owner, see
+  [Committee and owner keys](#committee-and-owner-keys).
 - **defaultIsm.owner**: the ISM has no owner of its own, night's owner sets
   the validators. Write the zero address; `core read` reports night's owner,
   which is accepted too. Any other value is refused.
@@ -190,8 +189,83 @@ hyperlane warp midnight status --chain midnight
   the only one that needs no key.
 
 They act on the chain's `mailbox` from the registry, or on `--address`. The
-writes are owner calls, so they need the deploy's key and its
+writes are owner calls, so they need the owner's key and its
 `MIDNIGHT_STATE_DIR`.
+
+## Committee and owner keys
+
+A deploy leaves two kinds of keys on its host: the maintenance committee keys,
+two of which sign any change to a contract's verifier keys or committee, and
+the owner secret the owner calls need, both in `MIDNIGHT_STATE_DIR`. These
+commands move them to the people who hold them, so the host keeps neither:
+
+```sh
+# each committee member, on their own machine
+hyperlane warp midnight maintenance-key --out ~/midnight-maintenance.json
+# the new owner, with the wallet that will act as owner
+hyperlane warp midnight owner-key --chain midnight
+# the deploy host, once per contract
+hyperlane warp midnight replace-committee --chain midnight --contract night \
+  --committee schnorr:...,schnorr:...,schnorr:...
+hyperlane warp midnight transfer-ownership --chain midnight --contract night --to 0x...
+# the new owner, to see that it took
+hyperlane warp midnight owner-check --chain midnight --contract night
+```
+
+- **maintenance-key** saves a new key in a file readable by its owner only,
+  never over an existing one, and prints its verifying key, the one part to
+  share. It needs no chain.
+- **owner-key** saves an owner secret for each contract in
+  `MIDNIGHT_STATE_DIR` (default `~/.hyperlane-midnight/<chain>`), refuses a
+  folder that holds owner state already, and prints each contract's owner id.
+  The id binds the secret to the wallet of `--key.midnight`: only that wallet
+  with that folder acts as owner afterwards. It reads nothing from the chain.
+- **replace-committee** hands the committee of `--contract` (`night`, `igp` or
+  `validator-announce`) from the keys the deploy saved to the given keys, at
+  least three, two to sign. It refuses a key of the committee it replaces,
+  reads the new committee back and then drops the saved keys.
+- **transfer-ownership** checks that this wallet and folder are the owner and
+  that the new id is neither zero nor their own, prints both, and after the
+  transfer checks that the folder no longer passes as owner. Nothing can check
+  that the id is the new owner's: one nobody holds the secret for leaves the
+  contract without an owner for good, so compare it with what `owner-key`
+  printed.
+- **owner-check** runs the contract's owner check with this wallet and folder,
+  locally, and sends nothing.
+
+The owner calls (`pause`, `unpause`, `fund`, `core apply`, `hook apply`) then
+work from the new owner's wallet and folder. They act on the registry's
+address of each contract (`mailbox`, `interchainGasPaymaster`,
+`validatorAnnounce`), or on `--address`.
+
+Once the committee is held apart, a maintenance update goes through files that
+hold nothing secret:
+
+```sh
+# anyone, against the chain
+hyperlane warp midnight maintenance-update --chain midnight --contract night \
+  --verifier-keys "$HYPERLANE_MIDNIGHT_CONTRACTS" --out update.json
+# each member, on their own machine
+hyperlane warp midnight maintenance-sign --update update.json \
+  --key-file ~/midnight-maintenance.json --out signed-a.json
+# anyone with DUST, once two members signed
+hyperlane warp midnight maintenance-submit --chain midnight --update update.json \
+  --signatures signed-a.json signed-b.json
+```
+
+- **maintenance-update** writes the committee and counter the chain holds, the
+  changes, and for each update the bytes a member signs: the ledger's
+  maintenance update envelope over the contract address, the changes and the
+  counter. `--committee` replaces the committee, at least three keys with two
+  to sign. `--verifier-keys` gives the contract the verifier keys of a
+  compiled tree, removing the ones it lacks, in as many updates as the keys
+  need, each at the next counter.
+- **maintenance-sign** builds the bytes to sign again from the changes and
+  refuses a file where they differ, shows what the update changes and signs
+  every update in it with the member's key.
+- **maintenance-submit** checks each signature against its update, refuses
+  fewer than two or a committee or counter the chain no longer holds, sends
+  the updates in order and reads the contract back.
 
 ## Registry
 
@@ -254,7 +328,7 @@ on disk.
   path, so set it before first use.
 - **MIDNIGHT_MAINTENANCE_COMMITTEE=\<kind>:\<hex>,...**: the verifying keys of
   the maintenance committee every deploy ends with, at least three, each as
-  its holder's key tool prints it (`schnorr:...`). The deploy's last
+  `warp midnight maintenance-key` prints it (`schnorr:...`). The deploy's last
   transaction hands the contract's maintenance authority to them with a
   threshold of two, reads it back, and the deploy host then holds no
   maintenance key. Unset, the committee is the deploy key plus two sampled

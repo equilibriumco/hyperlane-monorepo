@@ -4,9 +4,11 @@ import { expect } from 'chai';
 import {
   MAINTENANCE_THRESHOLD,
   MIN_COMMITTEE_SIZE,
+  assertNoKeyKept,
   committeeFromEnv,
   formatVerifyingKey,
   parseCommittee,
+  parseSigningKey,
 } from './maintenance-committee.js';
 
 const sampledSchnorr = () =>
@@ -95,5 +97,45 @@ describe('committeeFromEnv', () => {
       KEY_B,
       KEY_C,
     ]);
+  });
+});
+
+describe('assertNoKeyKept', () => {
+  const current = parseCommittee(
+    `schnorr:${KEY_A},ecdsa:${KEY_B},schnorr:${KEY_C}`,
+  );
+
+  it('lets a committee of other keys replace the held one', () => {
+    const others = [0, 1, 2].map(() =>
+      ledger.signatureVerifyingKey(ledger.sampleSigningKey()),
+    );
+    expect(() => assertNoKeyKept(others, current)).to.not.throw();
+  });
+
+  it('names a held key the new committee keeps', () => {
+    const next = [
+      ledger.signatureVerifyingKey(ledger.sampleSigningKey()),
+      { tag: 'ecdsa' as const, value: KEY_B },
+      ledger.signatureVerifyingKey(ledger.sampleSigningKey()),
+    ];
+    expect(() => assertNoKeyKept(next, current)).to.throw(
+      `ecdsa:${KEY_B} is in the committee being replaced`,
+    );
+  });
+});
+
+describe('parseSigningKey', () => {
+  it('reads the JSON a sampled key serializes to', () => {
+    const key = ledger.sampleSigningKey();
+    expect(parseSigningKey(JSON.stringify(key), 'key.json')).to.deep.equal(key);
+  });
+
+  it('refuses a file that is not JSON or not a key of a known kind', () => {
+    expect(() => parseSigningKey('schnorr:abcd', 'key.json')).to.throw(
+      /key.json is not a maintenance key file \(not JSON\)/,
+    );
+    expect(() =>
+      parseSigningKey('{"tag":"ed25519","value":"abcd"}', 'key.json'),
+    ).to.throw(/expected \{"tag": "schnorr" or "ecdsa"/);
   });
 });

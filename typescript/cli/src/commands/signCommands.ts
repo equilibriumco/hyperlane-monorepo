@@ -13,6 +13,9 @@ export const SIGN_COMMANDS = [
   'pause',
   'unpause',
   'fund',
+  'replace-committee',
+  'maintenance-submit',
+  'transfer-ownership',
 ];
 
 // Commands that conditionally require keys based on flags
@@ -70,4 +73,12 @@ export enum CommandType {
   WARP_MIDNIGHT_UNPAUSE = 'warp:midnight:unpause',
   WARP_MIDNIGHT_FUND = 'warp:midnight:fund',
   WARP_MIDNIGHT_STATUS = 'warp:midnight:status',
+  WARP_MIDNIGHT_MAINTENANCE_KEY = 'warp:midnight:maintenance-key',
+  WARP_MIDNIGHT_MAINTENANCE_SIGN = 'warp:midnight:maintenance-sign',
+  WARP_MIDNIGHT_MAINTENANCE_SUBMIT = 'warp:midnight:maintenance-submit',
+  WARP_MIDNIGHT_MAINTENANCE_UPDATE = 'warp:midnight:maintenance-update',
+  WARP_MIDNIGHT_OWNER_CHECK = 'warp:midnight:owner-check',
+  WARP_MIDNIGHT_OWNER_KEY = 'warp:midnight:owner-key',
+  WARP_MIDNIGHT_REPLACE_COMMITTEE = 'warp:midnight:replace-committee',
+  WARP_MIDNIGHT_TRANSFER_OWNERSHIP = 'warp:midnight:transfer-ownership',
 }

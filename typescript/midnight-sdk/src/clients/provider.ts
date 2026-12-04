@@ -1,3 +1,4 @@
+import type { ContractState } from '@midnight-ntwrk/compact-runtime';
 import { nativeToken } from '@midnightntwrk/ledger-v9';
 
 import type { ChainMetadataForAltVM } from '@hyperlane-xyz/provider-sdk';
@@ -20,9 +21,12 @@ import {
 } from '@hyperlane-xyz/provider-sdk/altvm';
 import type { WarpArtifactConfig } from '@hyperlane-xyz/provider-sdk/warp';
 
+import { onChainVerifierKeys } from '../deploy/chunked-deploy.js';
+import type { MaintenanceAuthority } from '../deploy/maintenance-update.js';
 import { bytesToHex, hexToBytes } from '../utils/conversion.js';
 import type { MidnightTransaction } from '../utils/types.js';
 
+import { type MidnightContractName, passesOwnerCheck } from './contracts.js';
 import { MidnightIndexerClient } from './indexer.js';
 import { MidnightReadClient } from './read-client.js';
 import { readDestinationGas, readRemoteRouters } from './state.js';
@@ -85,6 +89,54 @@ export class MidnightProvider implements IProvider<MidnightTransaction> {
     );
     const gas = entry ? BigInt(entry.gas) : 0n;
     return gas > 0n ? gas : DEFAULT_TRANSFER_GAS_LIMIT;
+  }
+
+  // The committee, threshold and replay counter a contract holds now.
+  async getMaintenanceAuthority(
+    contractAddress: string,
+  ): Promise<MaintenanceAuthority> {
+    const { maintenanceAuthority } = (await this.requireContractState(
+      contractAddress,
+    )) as unknown as ContractState;
+    return {
+      committee: maintenanceAuthority.committee.map(({ tag, value }) => ({
+        tag,
+        value,
+      })),
+      threshold: maintenanceAuthority.threshold,
+      counter: BigInt(maintenanceAuthority.counter),
+    };
+  }
+
+  async getVerifierKeys(
+    contractAddress: string,
+  ): Promise<Map<string, Uint8Array>> {
+    return onChainVerifierKeys(
+      (await this.requireContractState(
+        contractAddress,
+      )) as unknown as ContractState,
+    );
+  }
+
+  // The commitment the owner check compares against. It changes with every
+  // transfer, so it tells nobody who the owner is.
+  async getOwnerCommitment(
+    contract: MidnightContractName,
+    contractAddress: string,
+  ): Promise<string> {
+    const state = await this.requireContractState(contractAddress);
+    return bytesToHex(
+      await this.client.runCircuit<Uint8Array>(contract, state.data, 'owner'),
+    );
+  }
+
+  async isOwner(
+    contract: MidnightContractName,
+    contractAddress: string,
+    owner: { coinPublicKey: Uint8Array; secretNonce: Uint8Array },
+  ): Promise<boolean> {
+    const state = await this.requireContractState(contractAddress);
+    return passesOwnerCheck(contract, state.data, owner);
   }
 
   async isHealthy(): Promise<boolean> {

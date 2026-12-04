@@ -33,6 +33,25 @@ describe('signCommands', () => {
       expect(isSignCommand({ _: ['warp', 'midnight', 'status'] })).to.be.false;
     });
 
+    it('starts a wallet only for the midnight key commands that send a transaction', () => {
+      for (const cmd of [
+        'replace-committee',
+        'maintenance-submit',
+        'transfer-ownership',
+      ]) {
+        expect(isSignCommand({ _: ['warp', 'midnight', cmd] })).to.be.true;
+      }
+      for (const cmd of [
+        'maintenance-key',
+        'maintenance-sign',
+        'maintenance-update',
+        'owner-check',
+        'owner-key',
+      ]) {
+        expect(isSignCommand({ _: ['warp', 'midnight', cmd] })).to.be.false;
+      }
+    });
+
     describe('conditional sign commands', () => {
       it('status command returns false without --relay flag', () => {
         expect(isSignCommand({ _: ['status'] })).to.be.false;
