@@ -117,9 +117,11 @@ changes the validator sets and the field below. See
   `core read` reports it as a decimal string.
 - **requiredHook**: an `interchainGasPaymaster` block here is the IGP that
   `core deploy` deploys beside night. A gas price or exchange rate of zero, or
-  above 2^64 - 1, is refused before anything is deployed, and the deploy
-  prints the price a delivery costs at the values it sets. `hook apply` does
-  the same. night keeps no hook pointer, so `core
+  above 2^64 - 1, is refused before anything is deployed, and so are values
+  that price a delivery of 100,000 gas and its overhead under 0.000001 or over
+  10,000 NIGHT, a rate at the wrong scale. The deploy prints the price a
+  delivery costs at the values it sets. `hook apply` does the same. night
+  keeps no hook pointer, so `core
 read` reports the zero address, and `core apply` refuses the block, which
   would deploy a new IGP that nothing uses. The IGP changes through `hook
 apply`.
@@ -228,14 +230,22 @@ with a Midnight chain are checked, so nothing changes for other chains:
   would go unchecked.
 - **knownAddresses** (`HYP_KNOWNADDRESSES=\<path>`): the same check in the
   relayer and the validator at startup, on the core addresses of those chains
-  in the config the agent will actually use. When the matching entry records
+  in the config the agent will actually use. The matching entry records
+  `midnightDeployBlock`, the block night was deployed in, and
   `remoteDeployBlock`, the block the route's token on the other chain was
-  deployed in, an agent that loads that chain also stops when its
-  `index.from` is later: it would never see a transfer made before it. Unset,
-  an agent with a Midnight chain does not start, unless the chain's
+  deployed in. An agent stops when its `index.from` for either chain is
+  later: it would never see a transfer made before it. Off a local devnet it
+  also stops when the entry lacks the block of a chain it loads. Unset, an
+  agent with a Midnight chain does not start, unless the chain's
   `midnightNetworkId` is `undeployed`, a local devnet: there it warns that the
   addresses were not checked. A Midnight chain off the devnet must also be the
   one the list names. The scraper does not check.
+- **The route, at start**: with a list, the relayer reads night's decimals and
+  the remote token's decimals and scale, and stops when 10^decimals x scale
+  differs, the rule `warp deploy` and `warp apply` check. It also reads each
+  IGP's rates for the other chain, and stops when a delivery of 100,000 gas
+  and its overhead costs under 0.000001 or over 10,000 of the token it is
+  paid in. Either stop starts with `route check failed`.
 - **deliveryGas**: with `onChainFeeQuoting` in its `gasPaymentEnforcement`, the
   relayer does not start while a Midnight chain it delivers to has no
   `deliveryGas`: the figure would be zero and a message would pass whatever it

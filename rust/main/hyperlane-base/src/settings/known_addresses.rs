@@ -25,14 +25,14 @@ pub struct KnownAddresses {
     pub deployments: Vec<KnownDeployment>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KnownMidnightChain {
     pub chain_name: String,
     pub domain: u32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KnownRemoteChain {
     pub chain_name: String,
@@ -40,23 +40,50 @@ pub struct KnownRemoteChain {
 }
 
 /// A null address is one the list does not know yet and is skipped.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KnownDeployment {
     pub name: String,
     pub midnight: KnownMidnightAddresses,
     pub remote: HashMap<String, Option<String>>,
+    /// The block night was deployed in.
+    #[serde(default)]
+    pub midnight_deploy_block: Option<u64>,
     /// The block the route's token on the remote chain was deployed in.
     #[serde(default)]
     pub remote_deploy_block: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KnownMidnightAddresses {
     pub night: Option<String>,
     pub igp: Option<String>,
     pub validator_announce: Option<String>,
+}
+
+/// The two chains of a known list and the deployment the agent's chain
+/// config matched.
+#[derive(Debug, Clone)]
+pub struct KnownRoute {
+    pub midnight: KnownMidnightChain,
+    pub remote: KnownRemoteChain,
+    pub deployment: KnownDeployment,
+}
+
+impl KnownDeployment {
+    /// An address the deployment records, by its key in the list
+    /// (`midnight.night`, `remote.tokenRouter`, ...); `None` when it records
+    /// none.
+    pub fn address(&self, key: &str) -> Result<Option<H256>> {
+        known_value(self, key)
+            .map(|value| {
+                known_to_h256(value).with_context(|| {
+                    format!("known list entry {:?} has an invalid {key}", self.name)
+                })
+            })
+            .transpose()
+    }
 }
 
 /// One address from the agent's chain config, keyed the way the known list
@@ -73,6 +100,12 @@ impl Settings {
     /// without one the agent does not start. On a local devnet, unset means
     /// no check and a warning.
     pub fn check_known_addresses(&self) -> Result<()> {
+        self.known_route().map(drop)
+    }
+
+    /// The same check as `check_known_addresses`, returning the deployment
+    /// the chain config matched; `None` when no list is set.
+    pub fn known_route(&self) -> Result<Option<KnownRoute>> {
         let must_be_listed = self.midnight_chains_off_the_devnet();
         let Some(path) = &self.known_addresses else {
             if let Some(chain) = must_be_listed.first() {
@@ -92,7 +125,7 @@ impl Settings {
                     "Chain addresses were not checked against a known list (knownAddresses is unset)"
                 );
             }
-            return Ok(());
+            return Ok(None);
         };
         let known = read_known_addresses(path)?;
         if let Some(chain) = must_be_listed
@@ -107,7 +140,12 @@ impl Settings {
         }
         let loaded = self.loaded_addresses(&known)?;
         let deployment = compare_known_addresses(&loaded, &known)?;
-        self.check_remote_index_from(&known, deployment)
+        self.check_index_from(&known, deployment, !must_be_listed.is_empty())?;
+        Ok(Some(KnownRoute {
+            midnight: known.midnight.clone(),
+            remote: known.remote.clone(),
+            deployment: deployment.clone(),
+        }))
     }
 
     /// The loaded Midnight chains that are not a local devnet, by name.
@@ -129,27 +167,56 @@ impl Settings {
         chains
     }
 
-    /// An agent that starts reading the remote chain after the block the
-    /// route's token was deployed in never sees the transfers made before.
-    fn check_remote_index_from(
+    /// An agent that starts reading a chain after the block the route's
+    /// contract there was deployed in never sees the transfers made before.
+    /// Off a local devnet the deployment has to record the block of each
+    /// chain the agent loads.
+    fn check_index_from(
         &self,
         known: &KnownAddresses,
         deployment: &KnownDeployment,
+        off_the_devnet: bool,
     ) -> Result<()> {
-        let (Some(deploy_block), Some(domain)) = (
-            deployment.remote_deploy_block,
-            self.domains.get(&known.remote.chain_name),
-        ) else {
-            return Ok(());
-        };
-        let from = self.chain_setup(domain)?.index.from;
-        if from > i64::try_from(deploy_block).unwrap_or(i64::MAX) {
-            bail!(
-                "{FAILED}: remote index.from is {from}, after block {deploy_block}, which the \
-                 route's token was deployed in (deployment \"{}\"); transfers made before it \
-                 would never be seen",
-                deployment.name
-            );
+        let sides = [
+            (
+                "midnight",
+                &known.midnight.chain_name,
+                "midnightDeployBlock",
+                deployment.midnight_deploy_block,
+                "night was deployed in",
+            ),
+            (
+                "remote",
+                &known.remote.chain_name,
+                "remoteDeployBlock",
+                deployment.remote_deploy_block,
+                "the route's token was deployed in",
+            ),
+        ];
+        for (side, chain_name, field, deploy_block, deployed_in) in sides {
+            let Some(domain) = self.domains.get(chain_name) else {
+                continue;
+            };
+            let Some(deploy_block) = deploy_block else {
+                if off_the_devnet {
+                    bail!(
+                        "{FAILED}: deployment \"{}\" has no {field}, so {side} index.from cannot \
+                         be checked. Add the block {deployed_in}; only a local devnet \
+                         (midnightNetworkId `undeployed`) runs without it",
+                        deployment.name
+                    );
+                }
+                continue;
+            };
+            let from = self.chain_setup(domain)?.index.from;
+            if from > i64::try_from(deploy_block).unwrap_or(i64::MAX) {
+                bail!(
+                    "{FAILED}: {side} index.from is {from}, after block {deploy_block}, which \
+                     {deployed_in} (deployment \"{}\"); transfers made before it would never be \
+                     seen",
+                    deployment.name
+                );
+            }
         }
         Ok(())
     }
@@ -510,7 +577,119 @@ mod test {
     #[cfg(feature = "midnight")]
     #[test]
     fn passes_off_the_local_devnet_with_its_list() {
-        check(august_chains_on(Some("preview")), &known_list()).unwrap();
+        check(
+            august_chains_on(Some("preview")),
+            &list_with_deploy_blocks(100, 100),
+        )
+        .unwrap();
+    }
+
+    fn list_with_deploy_blocks(midnight: u64, remote: u64) -> Value {
+        let mut list = list_with_remote_deploy_block(remote);
+        list["deployments"][1]["midnightDeployBlock"] = json!(midnight);
+        list
+    }
+
+    // A relayer loads both chains, a Midnight validator only its own.
+    #[cfg(feature = "midnight")]
+    #[test]
+    fn fails_off_the_local_devnet_without_the_deploy_block_of_a_loaded_chain() {
+        let mut list = list_with_deploy_blocks(100, 100);
+        list["deployments"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("midnightDeployBlock");
+        let mut validator_chains = august_chains_on(Some("preview"));
+        validator_chains.as_object_mut().unwrap().remove("test4");
+        for chains in [august_chains_on(Some("preview")), validator_chains.clone()] {
+            let error = check(chains, &list).unwrap_err().to_string();
+            assert_eq!(
+                error,
+                "registry address check failed: deployment \"August 2026\" has no midnightDeployBlock, so midnight index.from cannot be checked. Add the block night was deployed in; only a local devnet (midnightNetworkId `undeployed`) runs without it"
+            );
+        }
+
+        let error = check(
+            august_chains_on(Some("preview")),
+            &list_with_midnight_deploy_block(100),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(
+            error,
+            "registry address check failed: deployment \"August 2026\" has no remoteDeployBlock, so remote index.from cannot be checked. Add the block the route's token was deployed in; only a local devnet (midnightNetworkId `undeployed`) runs without it"
+        );
+        // The validator does not load the remote chain, so its block is not needed.
+        check(validator_chains, &list_with_midnight_deploy_block(100)).unwrap();
+    }
+
+    #[cfg(feature = "midnight")]
+    #[test]
+    fn passes_a_local_devnet_list_without_deploy_blocks() {
+        check(august_chains_on(Some("undeployed")), &known_list()).unwrap();
+    }
+
+    fn list_with_midnight_deploy_block(block: u64) -> Value {
+        let mut list = known_list();
+        list["deployments"][1]["midnightDeployBlock"] = json!(block);
+        list
+    }
+
+    fn chains_reading_midnight_from(from: u64) -> Value {
+        let mut chains = august_chains();
+        chains["midnight1"]["index"] = json!({ "from": from });
+        chains
+    }
+
+    #[test]
+    fn passes_a_midnight_start_at_or_before_the_night_deploy() {
+        for from in [99, 100] {
+            check(
+                chains_reading_midnight_from(from),
+                &list_with_midnight_deploy_block(100),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn fails_a_midnight_start_after_the_night_deploy() {
+        let error = check(
+            chains_reading_midnight_from(101),
+            &list_with_midnight_deploy_block(100),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(
+            error,
+            "registry address check failed: midnight index.from is 101, after block 100, which night was deployed in (deployment \"August 2026\"); transfers made before it would never be seen"
+        );
+    }
+
+    #[test]
+    fn returns_the_deployment_the_config_matched() {
+        let file = known_file(&list_with_deploy_blocks(90, 100));
+        let route = parse_settings(august_chains(), file.path().to_str())
+            .known_route()
+            .unwrap()
+            .expect("a list is set");
+        assert_eq!(route.midnight.chain_name, "midnight1");
+        assert_eq!(route.remote.domain, 31337);
+        assert_eq!(route.deployment.name, "August 2026");
+        assert_eq!(route.deployment.midnight_deploy_block, Some(90));
+        assert_eq!(
+            route.deployment.address("remote.tokenRouter").unwrap(),
+            Some(known_to_h256("0x00000000000000000000000000000000000000a2").unwrap())
+        );
+        assert_eq!(
+            route.deployment.address("midnight.night").unwrap(),
+            Some(known_to_h256(NIGHT).unwrap())
+        );
+
+        assert!(parse_settings(august_chains(), None)
+            .known_route()
+            .unwrap()
+            .is_none());
     }
 
     #[test]

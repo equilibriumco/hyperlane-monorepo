@@ -62,6 +62,7 @@ hyperlane-core = { path = "../../hyperlane-core", features = [
 ] }
 hyperlane-aleo = { path = "../../chains/hyperlane-aleo", optional = true }
 hyperlane-ethereum = { path = "../../chains/hyperlane-ethereum" }
+hyperlane-midnight = { path = "../../chains/hyperlane-midnight", optional = true }
 hyperlane-sealevel = { path = "../../chains/hyperlane-sealevel" }
 solana-sdk.workspace = true
 hex.workspace = true
@@ -91,4 +92,4 @@ color-eyre = ["hyperlane-base/color-eyre"]
 test-utils = ["hyperlane-base/test-utils"]
 memory-profiling = ["dep:ctrlc", "dep:dhat"]
 aleo = ["dep:hyperlane-aleo", "hyperlane-base/aleo", "lander/aleo"]
-midnight = ["hyperlane-base/midnight", "lander/midnight"]
+midnight = ["dep:hyperlane-midnight", "hyperlane-base/midnight", "lander/midnight"]

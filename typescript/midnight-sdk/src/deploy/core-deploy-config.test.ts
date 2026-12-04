@@ -58,6 +58,20 @@ describe('assertCoreDeployConfig', () => {
       ),
     ).to.throw('IGP gasPrice for sepolia is 0');
     expect(() =>
+      assertCoreDeployConfig(
+        coreConfig({
+          oracleConfig: {
+            sepolia: {
+              gasPrice: '300000000',
+              tokenExchangeRate: '8500000000000',
+            },
+          },
+        }),
+      ),
+    ).to.throw(
+      'IGP rates for sepolia price a delivery of 100000 gas and 50000 gas of overhead at 38250000000 NIGHT',
+    );
+    expect(() =>
       assertCoreDeployConfig(coreConfig({ overhead: { holesky: 50_000 } })),
     ).to.throw(
       'no oracleConfig entry (overhead is stored with the oracle pair): holesky',
