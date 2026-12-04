@@ -202,7 +202,7 @@ commands move them to the people who hold them, so the host keeps neither:
 ```sh
 # each committee member, on their own machine
 hyperlane warp midnight maintenance-key --out ~/midnight-maintenance.json
-# the new owner, with the wallet that will act as owner
+# the new owner, with the wallet they will run the owner commands with
 hyperlane warp midnight owner-key --chain midnight
 # the deploy host, once per contract
 hyperlane warp midnight replace-committee --chain midnight --contract night \
@@ -218,8 +218,11 @@ hyperlane warp midnight owner-check --chain midnight --contract night
 - **owner-key** saves an owner secret for each contract in
   `MIDNIGHT_STATE_DIR` (default `~/.hyperlane-midnight/<chain>`), refuses a
   folder that holds owner state already, and prints each contract's owner id.
-  The id binds the secret to the wallet of `--key.midnight`: only that wallet
-  with that folder acts as owner afterwards. It reads nothing from the chain.
+  The id is made from that secret and the coin public key of the
+  `--key.midnight` wallet. That key is public, part of the wallet's shielded
+  address, so whoever holds the folder's `owner-state.json` is the owner
+  afterwards: keep it like a private key and back it up offline. It reads
+  nothing from the chain.
 - **replace-committee** hands the committee of `--contract` (`night`, `igp` or
   `validator-announce`) from the keys the deploy saved to the given keys, at
   least three, two to sign. It refuses a key of the committee it replaces,

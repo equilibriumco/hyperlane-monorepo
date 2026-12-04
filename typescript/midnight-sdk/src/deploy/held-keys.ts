@@ -91,8 +91,8 @@ function seedOf(seedHex: string): string {
 /**
  * A new owner secret for every contract, saved in the state folder the owner
  * commands read, with the owner id each contract is to be transferred to.
- * An owner id binds the secret to this wallet: only this wallet and this
- * folder together can act as the owner afterwards.
+ * The id's other part, this wallet's coin public key, is public, so whoever
+ * holds the folder's owner-state.json is the owner afterwards.
  */
 export async function makeOwnerSecrets(
   stateDir: string,

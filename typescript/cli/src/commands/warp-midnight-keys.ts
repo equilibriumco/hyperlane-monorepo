@@ -158,6 +158,9 @@ export const ownerKey: CommandModuleWithContext<{ chain: string }> = {
     logGreen(
       `Owner secrets saved in ${stateDir}. With this wallet's key, the owner commands act as owner from there once ownership is transferred.`,
     );
+    warnYellow(
+      'Whoever holds owner-state.json in that folder is the owner then, from any wallet: keep it like a private key and back it up offline.',
+    );
     for (const contract of MIDNIGHT_CONTRACTS) {
       log(`${contract} owner id: ${ownerIds[contract]}`);
     }
@@ -435,7 +438,7 @@ export const transferOwnership: CommandModuleWithWriteContext<{
     log(`  owner commitment on chain: ${commitment}`);
     log(`  new owner id: 0x${Buffer.from(newOwnerId).toString('hex')}`);
     warnYellow(
-      'Only the wallet and owner secret that made the new owner id can act as owner afterwards.',
+      'Afterwards, whoever holds the owner-state.json that owner-key saved with the new owner id is the owner, from any wallet.',
     );
     await confirmOrStop(context, `Transfer the ownership of ${contract}?`);
     const { txId, commitment: after } = await sendOwnershipTransfer(

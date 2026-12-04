@@ -67,14 +67,17 @@ export class OwnerStateStore {
   }
 
   // The file holds every contract's owner secret and maintenance key, so only
-  // its owner may read it. The modes apply when the directory or file is
-  // created; the chmod tightens a file an older run left readable.
+  // its owner may read it. A new file replaces it by a rename, so a save that
+  // fails part way leaves the old one whole.
   private save(state: OwnerStateFile): void {
     fs.mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(this.file, JSON.stringify(state, null, 2) + '\n', {
+    const temp = `${this.file}.tmp`;
+    fs.rmSync(temp, { force: true });
+    fs.writeFileSync(temp, JSON.stringify(state, null, 2) + '\n', {
       mode: 0o600,
+      flag: 'wx',
     });
-    fs.chmodSync(this.file, 0o600);
+    fs.renameSync(temp, this.file);
   }
 
   // A deploy adds its secrets to the file, so it stops while the file is

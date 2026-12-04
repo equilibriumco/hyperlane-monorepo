@@ -122,7 +122,7 @@ describe('owner ids', () => {
     );
   });
 
-  it('passes the owner check once ownership moves to the printed id, and only with that wallet', async () => {
+  it('passes the owner check once ownership moves to the printed id, and only with the coin public key it was made from', async () => {
     const igp = await deployIgp();
     const provider = {
       isOwner: async (

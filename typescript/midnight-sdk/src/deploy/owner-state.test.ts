@@ -35,6 +35,22 @@ describe('OwnerStateStore', () => {
     expect(mode(file)).to.equal(0o600);
   });
 
+  it('saves by renaming a new file over the old one, past a temporary file a failed save left', () => {
+    const store = new OwnerStateStore(stateDir);
+    store.getOrCreate('night');
+    const file = path.join(stateDir, 'owner-state.json');
+    const before = fs.statSync(file).ino;
+    fs.writeFileSync(`${file}.tmp`, '{"partial', { mode: 0o644 });
+    store.saveMaintenanceSigningKeys('aa'.repeat(32), ['key']);
+    expect(fs.statSync(file).ino).to.not.equal(before);
+    expect(mode(file)).to.equal(0o600);
+    expect(fs.readdirSync(stateDir)).to.deep.equal(['owner-state.json']);
+    expect(store.getSecretNonce('night')).to.not.equal(null);
+    expect(store.getMaintenanceSigningKeys('aa'.repeat(32))).to.deep.equal([
+      'key',
+    ]);
+  });
+
   it('keeps the committee keys a deploy held, in committee order, or none', () => {
     const store = new OwnerStateStore(stateDir);
     const address = 'bb'.repeat(32);
