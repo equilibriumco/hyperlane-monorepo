@@ -87,7 +87,17 @@ export async function resolveChains(
     case CommandType.WARP_MIDNIGHT_UNPAUSE:
     case CommandType.WARP_MIDNIGHT_FUND:
     case CommandType.WARP_MIDNIGHT_STATUS:
+    case CommandType.WARP_MIDNIGHT_MAINTENANCE_SUBMIT:
+    case CommandType.WARP_MIDNIGHT_MAINTENANCE_UPDATE:
+    case CommandType.WARP_MIDNIGHT_OWNER_CHECK:
+    case CommandType.WARP_MIDNIGHT_OWNER_KEY:
+    case CommandType.WARP_MIDNIGHT_REPLACE_COMMITTEE:
+    case CommandType.WARP_MIDNIGHT_TRANSFER_OWNERSHIP:
       return resolveChain(argv);
+    // A committee member's key and signatures are made offline.
+    case CommandType.WARP_MIDNIGHT_MAINTENANCE_KEY:
+    case CommandType.WARP_MIDNIGHT_MAINTENANCE_SIGN:
+      return [];
     case CommandType.ICA_DEPLOY:
       return resolveIcaDeployChains(argv);
     default:

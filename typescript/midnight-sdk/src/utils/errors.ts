@@ -26,8 +26,7 @@ export function assertOwnerKept(
       `${current === undefined ? '' : ` (${current})`}, and any other value ` +
       'would be taken as a new owner id, which most likely nobody can act ' +
       'as. Write the owner as the 32-byte zero value to keep it. To give ' +
-      `${contract} to someone else, hand over the deployer's key and its ` +
-      'MIDNIGHT_STATE_DIR.',
+      `${contract} to someone else, use hyperlane warp midnight transfer-ownership.`,
   );
 }
 

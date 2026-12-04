@@ -94,3 +94,31 @@ describe('resolveChains — STATUS command', () => {
     expect(result).to.deep.equal([]);
   });
 });
+
+describe('resolveChains — warp midnight key commands', () => {
+  it('loads no chain for the commands a committee member runs offline', async () => {
+    for (const command of ['maintenance-key', 'maintenance-sign']) {
+      expect(
+        await resolveChains({ _: ['warp', 'midnight', command] }),
+      ).to.deep.equal([]);
+    }
+  });
+
+  it('loads only the given chain for the others', async () => {
+    for (const command of [
+      'maintenance-submit',
+      'maintenance-update',
+      'owner-check',
+      'owner-key',
+      'replace-committee',
+      'transfer-ownership',
+    ]) {
+      expect(
+        await resolveChains({
+          _: ['warp', 'midnight', command],
+          chain: 'midnightpreview',
+        }),
+      ).to.deep.equal(['midnightpreview']);
+    }
+  });
+});

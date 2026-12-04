@@ -316,7 +316,15 @@ async function submitDeployKeyUpdate(
     0n,
     ledger.signData(authority.signingKey, unsigned.dataToSign),
   );
+  return submitMaintenanceUpdate(providers, contractAddress, signed);
+}
 
+/** Send one signed maintenance update and wait until the chain applied it. */
+export async function submitMaintenanceUpdate(
+  providers: ContractProviders,
+  contractAddress: string,
+  signed: ledger.MaintenanceUpdate,
+): Promise<FinalizedTxRead> {
   const intent = ledger.Intent.new(
     new Date(Date.now() + 60 * 60 * 1000),
   ).addMaintenanceUpdate(signed);
@@ -343,7 +351,7 @@ export function requireSucceeded(
   if (finalized.status !== SucceedEntirely) {
     throw new Error(
       `maintenance update of ${contractAddress} in tx ${finalized.txId} ` +
-        `ended ${finalized.status}, so the deploy stops here`,
+        `ended ${finalized.status}, so nothing after it is sent`,
     );
   }
   return finalized;

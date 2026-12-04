@@ -20,6 +20,12 @@ import { userPkEither } from '../deploy/owner-state.js';
 const COIN_PUBLIC_KEY = { bytes: new Uint8Array(32).fill(9) };
 const PRIVATE_STATE = { secretNonce: new Uint8Array(32).fill(7) };
 
+// The wallet and owner secret every simulated contract is deployed by.
+export const SIMULATED_OWNER = {
+  coinPublicKey: COIN_PUBLIC_KEY.bytes,
+  secretNonce: PRIVATE_STATE.secretNonce,
+};
+
 /**
  * A contract held in memory for unit tests. The compiled contract's own
  * constructor and circuits run against real ledger state, as the owner, with

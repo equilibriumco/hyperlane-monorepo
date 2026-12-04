@@ -1,9 +1,6 @@
-import * as os from 'node:os';
-import * as path from 'node:path';
-
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import { findDeployedContract } from '@midnight-ntwrk/midnight-js-contracts';
-import { nativeToken } from '@midnightntwrk/ledger-v9';
+import { type MaintenanceUpdate, nativeToken } from '@midnightntwrk/ledger-v9';
 
 import type { ChainMetadataForAltVM } from '@hyperlane-xyz/provider-sdk';
 import type {
@@ -13,14 +10,15 @@ import type {
 } from '@hyperlane-xyz/provider-sdk/altvm';
 import { sleep } from '@hyperlane-xyz/utils';
 
+import { submitMaintenanceUpdate } from '../deploy/chunked-deploy.js';
 import {
   artifactsPathFor,
   deployContractInstance,
 } from '../deploy/deploy-contract.js';
-import { committeeFromEnv } from '../deploy/maintenance-committee.js';
 import {
   OwnerStateStore,
   decodeCoinPublicKey,
+  midnightStateDir,
   userPkEither,
 } from '../deploy/owner-state.js';
 import {
@@ -175,9 +173,7 @@ export class MidnightSigner
         process.env.MIDNIGHT_PROOF_SERVER_URL ??
         DEFAULT_PROOF_SERVER_URL,
     };
-    const stateDir =
-      process.env.MIDNIGHT_STATE_DIR ??
-      path.join(os.homedir(), '.hyperlane-midnight', metadata.name);
+    const stateDir = midnightStateDir(metadata.name);
     const privateStatePassword = () => privateStateStorePassword(networkId);
 
     return new MidnightSigner(
@@ -490,8 +486,6 @@ export class MidnightSigner
   }> {
     const log = options.log ?? defaultLog;
     this.ownerStore.assertPrivate();
-    // A bad committee list stops the deploy before anything is deployed.
-    const committee = committeeFromEnv();
     const wallet = await this.walletContext();
     const providers = await this.providersFor(options.name);
     const module = await loadContractModule(options.name);
@@ -517,7 +511,6 @@ export class MidnightSigner
       providers,
       chunked: options.chunked ?? false,
       ownerStore: this.ownerStore,
-      committee,
       log,
     });
     // The agents' `index.from` must be at or before this, and nothing else in
@@ -599,7 +592,7 @@ export class MidnightSigner
         const providers = await this.providersFor(name);
         const module = await loadContractModule(name);
         const secretNonce =
-          this.ownerStore.get(name)?.secretNonce ?? new Uint8Array(32);
+          this.ownerStore.getSecretNonce(name) ?? new Uint8Array(32);
         /* eslint-disable @typescript-eslint/no-explicit-any */
         const compiledContract = (CompiledContract.make as any)(
           name,
@@ -621,6 +614,46 @@ export class MidnightSigner
       this.joinedContracts.set(key, cached);
     }
     return cached;
+  }
+
+  // The committee signed the update; this wallet only pays its fee.
+  async submitMaintenanceUpdate(
+    contract: MidnightContractName,
+    contractAddress: string,
+    signed: MaintenanceUpdate,
+  ): Promise<MidnightTxReceipt> {
+    const finalized = await submitMaintenanceUpdate(
+      await this.providersFor(contract),
+      contractAddress,
+      signed,
+    );
+    return { txId: finalized.txId, blockHeight: finalized.blockHeight };
+  }
+
+  transferOwnership(
+    contract: MidnightContractName,
+    contractAddress: string,
+    newOwnerId: Uint8Array,
+  ): Promise<MidnightTxReceipt> {
+    return this.sendAndConfirmTransaction({
+      contract,
+      contractAddress,
+      circuit: 'transferOwnership',
+      args: [newOwnerId],
+    });
+  }
+
+  // Who this wallet and state folder act as on a contract's owner check.
+  async ownerIdentity(
+    contract: MidnightContractName,
+  ): Promise<{ coinPublicKey: Uint8Array; secretNonce: Uint8Array } | null> {
+    const secretNonce = this.ownerStore.getSecretNonce(contract);
+    if (!secretNonce) return null;
+    const wallet = await this.walletContext();
+    return {
+      coinPublicKey: decodeCoinPublicKey(await syncedCoinPublicKeyHex(wallet)),
+      secretNonce,
+    };
   }
 }
 

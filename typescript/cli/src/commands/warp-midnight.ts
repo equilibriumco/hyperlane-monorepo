@@ -14,6 +14,16 @@ import {
 import { log, logCommandHeader, logGreen } from '../logger.js';
 
 import { addressCommandOption, chainCommandOption } from './options.js';
+import {
+  maintenanceKey,
+  maintenanceSign,
+  maintenanceSubmit,
+  maintenanceUpdate,
+  ownerCheck,
+  ownerKey,
+  replaceCommittee,
+  transferOwnership,
+} from './warp-midnight-keys.js';
 
 // The night contract is both the mailbox and the warp token of a Midnight
 // route, so these commands act on a chain's night, not on a route.
@@ -139,12 +149,21 @@ const status: CommandModuleWithContext<{
 
 export const midnightCommand: CommandModule = {
   command: 'midnight',
-  describe: 'Pause, unpause and fund the night contract of a Midnight route',
+  describe:
+    'Pause, unpause and fund the night contract of a Midnight route, and hand the maintenance committee and ownership of the Midnight contracts to their holders',
   builder: (yargs) =>
     yargs
       .command(fund)
+      .command(maintenanceKey)
+      .command(maintenanceSign)
+      .command(maintenanceSubmit)
+      .command(maintenanceUpdate)
+      .command(ownerCheck)
+      .command(ownerKey)
       .command(pause)
+      .command(replaceCommittee)
       .command(status)
+      .command(transferOwnership)
       .command(unpause)
       .version(false)
       .demandCommand(),
