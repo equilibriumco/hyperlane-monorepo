@@ -3,6 +3,7 @@ import * as path from 'node:path';
 
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import { findDeployedContract } from '@midnight-ntwrk/midnight-js-contracts';
+import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
 import { nativeToken } from '@midnightntwrk/ledger-v9';
 
 import type { ChainMetadataForAltVM } from '@hyperlane-xyz/provider-sdk';
@@ -561,7 +562,14 @@ export class MidnightSigner
           `submitting transactions (fees are paid in DUST generated from NIGHT)`,
       );
     }
-    await registerNightForDust(ctx, defaultLog);
+    await registerNightForDust(
+      ctx,
+      indexerPublicDataProvider({
+        queryURL: this.options.endpoints.indexer,
+        subscriptionURL: this.options.endpoints.indexerWs,
+      }),
+      defaultLog,
+    );
   }
 
   private providersFor(name: MidnightContractName): Promise<ContractProviders> {
