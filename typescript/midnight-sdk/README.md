@@ -194,10 +194,11 @@ writes are owner calls, so they need the owner's key and its
 
 ## Committee and owner keys
 
-A deploy leaves two kinds of keys on its host: the maintenance committee keys,
-two of which sign any change to a contract's verifier keys or committee, and
-the owner secret the owner calls need, both in `MIDNIGHT_STATE_DIR`. These
-commands move them to the people who hold them, so the host keeps neither:
+Every deploy leaves two kinds of keys on its host: the three maintenance
+committee keys it samples, two of which sign any change to a contract's
+verifier keys or committee, and the owner secret the owner calls need, both in
+`MIDNIGHT_STATE_DIR`. These commands move them to the people who hold them, so
+the host keeps neither:
 
 ```sh
 # each committee member, on their own machine
@@ -343,14 +344,6 @@ on disk.
   with three of upper case, lower case, digits and symbols, and no run like
   `1234`), which are checked before anything is sent. There is no rotation
   path, so set it before first use.
-- **MIDNIGHT_MAINTENANCE_COMMITTEE=\<kind>:\<hex>,...**: the verifying keys of
-  the maintenance committee every deploy ends with, at least three, each as
-  `warp midnight maintenance-key` prints it (`schnorr:...`). The deploy's last
-  transaction hands the contract's maintenance authority to them with a
-  threshold of two, reads it back, and the deploy host then holds no
-  maintenance key. Unset, the committee is the deploy key plus two sampled
-  keys, all three saved in `owner-state.json`, which is only fit for a local
-  devnet.
 - **MIDNIGHT_SUBMIT_TIMEOUT_SECS=\<seconds>**: how long an agent lets a
   delivery, an announcement or a balance read run, 14400 unless set. Each
   syncs the wallet first, and a sync from the start of the chain grows with

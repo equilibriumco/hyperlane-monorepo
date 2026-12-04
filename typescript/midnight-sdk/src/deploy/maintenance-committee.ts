@@ -16,9 +16,8 @@ export const MAINTENANCE_THRESHOLD = 2;
 export const MIN_COMMITTEE_SIZE = 3;
 
 const KINDS: ReadonlyArray<SignatureVerifyingKey['tag']> = ['schnorr', 'ecdsa'];
-const COMMITTEE_ENV = 'MIDNIGHT_MAINTENANCE_COMMITTEE';
 
-/** The form `MIDNIGHT_MAINTENANCE_COMMITTEE` takes for one key: `<kind>:<hex>`. */
+/** The form `--committee` takes for one key: `<kind>:<hex>`. */
 export function formatVerifyingKey(key: SignatureVerifyingKey): string {
   return `${key.tag}:${key.value}`;
 }
@@ -50,7 +49,7 @@ function parseTagged(
 
 export function parseVerifyingKey(
   token: string,
-  label = COMMITTEE_ENV,
+  label = 'the committee',
 ): SignatureVerifyingKey {
   const key = parseTagged(token, label, 'verifying key');
   // The ledger checks the key only at the hand-over, after the deploy.
@@ -93,7 +92,7 @@ export function assertCommitteeShape(
 
 export function parseCommittee(
   raw: string,
-  label = COMMITTEE_ENV,
+  label = 'the committee',
 ): SignatureVerifyingKey[] {
   const keys = raw
     .split(',')
@@ -102,12 +101,6 @@ export function parseCommittee(
     .map((token) => parseVerifyingKey(token, label));
   assertCommitteeShape(keys, MAINTENANCE_THRESHOLD, label);
   return keys;
-}
-
-/** The committee the operator brings, or null for a sampled one. */
-export function committeeFromEnv(): SignatureVerifyingKey[] | null {
-  const raw = process.env[COMMITTEE_ENV];
-  return raw ? parseCommittee(raw) : null;
 }
 
 /**

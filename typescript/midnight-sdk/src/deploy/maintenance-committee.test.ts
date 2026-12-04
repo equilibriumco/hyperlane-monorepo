@@ -6,7 +6,6 @@ import {
   MIN_COMMITTEE_SIZE,
   assertCommitteeShape,
   assertNoKeyKept,
-  committeeFromEnv,
   formatVerifyingKey,
   parseCommittee,
   parseSigningKey,
@@ -103,29 +102,6 @@ describe('assertCommitteeShape', () => {
         assertCommitteeShape(keys.slice(0, 3), threshold, 'c'),
       ).to.throw(`needs 2 signatures, this one asks for ${threshold}`);
     }
-  });
-});
-
-describe('committeeFromEnv', () => {
-  const saved = process.env.MIDNIGHT_MAINTENANCE_COMMITTEE;
-
-  afterEach(() => {
-    if (saved === undefined) delete process.env.MIDNIGHT_MAINTENANCE_COMMITTEE;
-    else process.env.MIDNIGHT_MAINTENANCE_COMMITTEE = saved;
-  });
-
-  it('is null when the variable is unset, so the deploy samples a committee', () => {
-    delete process.env.MIDNIGHT_MAINTENANCE_COMMITTEE;
-    expect(committeeFromEnv()).to.equal(null);
-  });
-
-  it('is the parsed list when set', () => {
-    process.env.MIDNIGHT_MAINTENANCE_COMMITTEE = `schnorr:${KEY_A},ecdsa:${KEY_B},schnorr:${KEY_C}`;
-    expect(committeeFromEnv()?.map((k) => k.value)).to.deep.equal([
-      KEY_A,
-      KEY_B,
-      KEY_C,
-    ]);
   });
 });
 
