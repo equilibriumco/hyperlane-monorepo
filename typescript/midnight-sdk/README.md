@@ -204,9 +204,15 @@ commands move them to the people who hold them, so the host keeps neither:
 hyperlane warp midnight maintenance-key --out ~/midnight-maintenance.json
 # the new owner, with the wallet they will run the owner commands with
 hyperlane warp midnight owner-key --chain midnight
-# the deploy host, once per contract
-hyperlane warp midnight replace-committee --chain midnight --contract night \
-  --committee schnorr:...,schnorr:...,schnorr:...
+# the deploy host, once per contract: the update that hands the committee over
+hyperlane warp midnight maintenance-update --chain midnight --contract night \
+  --committee schnorr:...,schnorr:...,schnorr:... --out handover-night.json
+# each committee member signs that file, to show they hold their key
+hyperlane warp midnight maintenance-sign --update handover-night.json \
+  --key-file ~/midnight-maintenance.json --out handover-night-a.json
+# the deploy host, with every member's file
+hyperlane warp midnight replace-committee --chain midnight --update handover-night.json \
+  --signatures handover-night-a.json handover-night-b.json handover-night-c.json
 hyperlane warp midnight transfer-ownership --chain midnight --contract night --to 0x...
 # the new owner, to see that it took
 hyperlane warp midnight owner-check --chain midnight --contract night
@@ -223,10 +229,14 @@ hyperlane warp midnight owner-check --chain midnight --contract night
   address, so whoever holds the folder's `owner-state.json` is the owner
   afterwards: keep it like a private key and back it up offline. It reads
   nothing from the chain.
-- **replace-committee** hands the committee of `--contract` (`night`, `igp` or
-  `validator-announce`) from the keys the deploy saved to the given keys, at
-  least three, two to sign. It refuses a key of the committee it replaces,
-  reads the new committee back and then drops the saved keys.
+- **replace-committee** sends the update `maintenance-update --committee`
+  built for one contract (`night`, `igp` or `validator-announce`), signed with
+  the keys the deploy saved. A wrong key would land all the same, as the chain
+  checks only that a key decodes, and two of them leave the contract with no
+  committee that can sign. So `--signatures` takes the file each new member's
+  `maintenance-sign` wrote, and nothing is sent until every new key has
+  signed. It refuses a key of the committee it replaces, reads the new
+  committee back and then drops the saved keys.
 - **transfer-ownership** checks that this wallet and folder are the owner and
   that the new id is neither zero nor their own, prints both, and after the
   transfer checks that the folder no longer passes as owner. Nothing can check
@@ -260,15 +270,19 @@ hyperlane warp midnight maintenance-submit --chain midnight --update update.json
   changes, and for each update the bytes a member signs: the ledger's
   maintenance update envelope over the contract address, the changes and the
   counter. `--committee` replaces the committee, at least three keys with two
-  to sign. `--verifier-keys` gives the contract the verifier keys of a
-  compiled tree, removing the ones it lacks, in as many updates as the keys
-  need, each at the next counter.
+  to sign. Every key of the new committee signs that update too, a kept key
+  included, to show its holder has it. `--verifier-keys` gives the contract
+  the verifier keys of a compiled tree, removing the ones it lacks, in as many
+  updates as the keys need, each at the next counter.
 - **maintenance-sign** builds the bytes to sign again from the changes and
   refuses a file where they differ, shows what the update changes and signs
-  every update in it with the member's key.
+  every update in it with a member's key, or with a key the update brings
+  into the committee. Any other key is refused.
 - **maintenance-submit** checks each signature against its update, refuses
-  fewer than two or a committee or counter the chain no longer holds, sends
-  the updates in order and reads the contract back.
+  fewer than two members' signatures, a new committee whose keys have not all
+  signed, or a committee or counter the chain no longer holds, sends the
+  updates in order and reads the contract back. The chain counts only the
+  members' signatures, so only those are sent.
 
 ## Registry
 

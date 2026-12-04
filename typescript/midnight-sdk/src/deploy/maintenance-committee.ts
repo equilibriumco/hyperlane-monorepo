@@ -64,6 +64,33 @@ export function parseVerifyingKey(
   return key;
 }
 
+/**
+ * The shape every committee this package sets: at least three keys, none
+ * twice, two to sign. A lower threshold lets one key change the contract
+ * alone, a higher one locks it once a single key is lost.
+ */
+export function assertCommitteeShape(
+  committee: readonly SignatureVerifyingKey[],
+  threshold: number,
+  label: string,
+): void {
+  if (committee.length < MIN_COMMITTEE_SIZE) {
+    throw new Error(
+      `${label}: at least ${MIN_COMMITTEE_SIZE} keys are needed for a ` +
+        `threshold of ${MAINTENANCE_THRESHOLD}, got ${committee.length}`,
+    );
+  }
+  if (new Set(committee.map(formatVerifyingKey)).size !== committee.length) {
+    throw new Error(`${label}: the same key is listed twice`);
+  }
+  if (threshold !== MAINTENANCE_THRESHOLD) {
+    throw new Error(
+      `${label}: a committee needs ${MAINTENANCE_THRESHOLD} signatures, ` +
+        `this one asks for ${String(threshold)}`,
+    );
+  }
+}
+
 export function parseCommittee(
   raw: string,
   label = COMMITTEE_ENV,
@@ -73,15 +100,7 @@ export function parseCommittee(
     .map((s) => s.trim())
     .filter((s) => s.length > 0)
     .map((token) => parseVerifyingKey(token, label));
-  if (keys.length < MIN_COMMITTEE_SIZE) {
-    throw new Error(
-      `${label}: at least ${MIN_COMMITTEE_SIZE} keys are needed for a ` +
-        `threshold of ${MAINTENANCE_THRESHOLD}, got ${keys.length}`,
-    );
-  }
-  if (new Set(keys.map(formatVerifyingKey)).size !== keys.length) {
-    throw new Error(`${label}: the same key is listed twice`);
-  }
+  assertCommitteeShape(keys, MAINTENANCE_THRESHOLD, label);
   return keys;
 }
 

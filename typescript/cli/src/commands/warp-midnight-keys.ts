@@ -206,40 +206,48 @@ export const ownerCheck: CommandModuleWithContext<{
 
 export const replaceCommittee: CommandModuleWithWriteContext<{
   chain: string;
-  contract: MidnightContractName;
-  address?: string;
-  committee: string;
+  update: string;
+  signatures: string[];
 }> = {
   command: 'replace-committee',
   describe:
-    "Hand a contract's maintenance committee from the keys this state folder holds to keys held elsewhere",
+    "Hand a contract's maintenance committee from the keys this state folder holds to the keys in a maintenance-update --committee file, once each of them signed it",
   builder: {
-    ...contractOptions,
-    committee: {
+    chain: chainOption,
+    update: {
       type: 'string',
-      description: committeeDescription,
+      description: 'The update file maintenance-update --committee wrote',
       demandOption: true,
     },
+    signatures: stringArrayOptionConfig({
+      description:
+        'The signature files of every key of the new committee, which show the keys are held',
+      demandOption: true,
+    }),
   },
-  handler: async ({ context, chain, contract, address, committee }) => {
+  handler: async ({ context, chain, update: updateFile, signatures }) => {
     logCommandHeader('Hyperlane Warp Midnight Replace Committee');
-    const target = await resolveContract(context, chain, contract, address);
-    const keys = parseCommittee(committee, '--committee');
-    const signer = requireMidnightSigner(mustGet(context.altVmSigners, chain));
-    const prepared = await prepareCommitteeHandover(
-      signer,
-      contract,
-      target,
-      keys,
+    assertMidnight(context, chain);
+    const update = parseMaintenanceUpdate(
+      fs.readFileSync(updateFile, 'utf-8'),
+      updateFile,
     );
-    describeMaintenanceUpdate(prepared.update).forEach((line) => log(line));
+    const files = signatures.map((file) =>
+      parseMaintenanceSignatures(fs.readFileSync(file, 'utf-8'), file),
+    );
+    const signer = requireMidnightSigner(mustGet(context.altVmSigners, chain));
+    const prepared = await prepareCommitteeHandover(signer, update, files);
+    describeMaintenanceUpdate(update).forEach((line) => log(line));
+    log(
+      `signed by ${prepared.signatures.map((file) => file.signer).join(', ')}`,
+    );
     await confirmOrStop(
       context,
-      `Replace the committee of ${contract}? The keys this state folder holds sign for nothing afterwards`,
+      `Replace the committee of ${update.contract}? The keys this state folder holds sign for nothing afterwards`,
     );
     const authority = await sendCommitteeHandover(signer, prepared, log);
     logGreen(
-      `${contract} at ${target}: the chain holds the new committee, ${authority.threshold} of ${authority.committee.length} to sign`,
+      `${update.contract} at ${update.address}: the chain holds the new committee, ${authority.threshold} of ${authority.committee.length} to sign`,
     );
     process.exit(0);
   },
@@ -255,7 +263,7 @@ export const maintenanceUpdate: CommandModuleWithContext<{
 }> = {
   command: 'maintenance-update',
   describe:
-    'Build a maintenance update for the committee to sign: a new committee, or the verifier keys of a compiled contracts tree',
+    'Build a maintenance update for the committee to sign: a new committee, which each of its keys signs too, or the verifier keys of a compiled contracts tree',
   builder: {
     ...contractOptions,
     committee: {
@@ -311,7 +319,9 @@ export const maintenanceUpdate: CommandModuleWithContext<{
     describeMaintenanceUpdate(update).forEach((line) => log(line));
     writeNewFile(out, update);
     logGreen(
-      `Update written to ${out}. Each committee member signs it with maintenance-sign.`,
+      committee
+        ? `Update written to ${out}. Every key of the new committee signs it with maintenance-sign, to show it is held. The deploy host then sends it with replace-committee; otherwise two current members sign it too and anyone sends it with maintenance-submit.`
+        : `Update written to ${out}. Each committee member signs it with maintenance-sign.`,
     );
     process.exit(0);
   },
@@ -324,7 +334,7 @@ export const maintenanceSign: CommandModuleWithContext<{
 }> = {
   command: 'maintenance-sign',
   describe:
-    'Sign a maintenance update with your committee key file. Needs no chain',
+    'Sign a maintenance update with your committee key file: as a member of the committee, or as a key the update brings into it, which shows you hold that key. Needs no chain',
   builder: {
     update: {
       type: 'string',
@@ -378,7 +388,8 @@ export const maintenanceSubmit: CommandModuleWithWriteContext<{
       demandOption: true,
     },
     signatures: stringArrayOptionConfig({
-      description: 'The signature files the committee members sent back',
+      description:
+        "The signature files sent back: two committee members', and every new key's when the update replaces the committee",
       demandOption: true,
     }),
   },

@@ -17,6 +17,7 @@ import { deployIgp } from '../testing/simulated-igp.js';
 import { bytesToHex, hexToBytes } from '../utils/conversion.js';
 
 import {
+  committeeUpdate,
   makeMaintenanceKey,
   makeOwnerSecrets,
   parseOwnerId,
@@ -29,7 +30,12 @@ import {
   sendOwnershipTransfer,
 } from './held-keys.js';
 import { formatVerifyingKey } from './maintenance-committee.js';
-import type { MaintenanceAuthority } from './maintenance-update.js';
+import {
+  type MaintenanceAuthority,
+  buildMaintenanceUpdate,
+  committeeChange,
+  signMaintenanceUpdate,
+} from './maintenance-update.js';
 import { OwnerStateStore } from './owner-state.js';
 import { coinPublicKeyFromSeed } from './wallet.js';
 
@@ -155,7 +161,8 @@ describe('committee hand-over', () => {
   inTempDir();
 
   const held = [0, 1, 2].map(() => ledger.sampleSigningKey());
-  const next = [0, 1, 2].map(() => vk(ledger.sampleSigningKey()));
+  const next = [0, 1, 2].map(() => ledger.sampleSigningKey());
+  const name = (key: ledger.SigningKey) => formatVerifyingKey(vk(key));
 
   function chain(stored: ledger.SigningKey[], applies = true) {
     const store = new OwnerStateStore(path.join(root, 'deployer'));
@@ -177,7 +184,7 @@ describe('committee hand-over', () => {
       ) => {
         sent.push(signed);
         if (applies) {
-          authority = { committee: next, threshold: 2, counter: 4n };
+          authority = { committee: next.map(vk), threshold: 2, counter: 4n };
         }
         return { txId: 'tx', blockHeight: 1 };
       },
@@ -190,54 +197,120 @@ describe('committee hand-over', () => {
     };
   }
 
-  it('signs with the held keys in committee order, then drops them once the chain holds the new committee', async () => {
-    const { signer, store, sent } = chain([held[2], held[0], held[1]]);
-    const prepared = await prepareCommitteeHandover(
+  // The hand-over update, and each new key's signature on it.
+  async function handover(signer: MidnightSigner, committee = next) {
+    const update = await committeeUpdate(
       signer,
       'night',
       `0x${ADDRESS}`,
-      next,
+      committee.map(vk),
     );
+    return {
+      update,
+      proofs: committee.map((key) => signMaintenanceUpdate(update, key)),
+    };
+  }
+
+  it('signs with the held keys in committee order once every new key has signed, then drops them once the chain holds the new committee', async () => {
+    const { signer, store, sent } = chain([held[2], held[0], held[1]]);
+    const { update, proofs } = await handover(signer);
+    const prepared = await prepareCommitteeHandover(signer, update, proofs);
     expect(prepared.signatures.map((s) => s.signer)).to.deep.equal(
-      [held[0], held[1]].map((key) => formatVerifyingKey(vk(key))),
+      [held[0], held[1], ...next].map(name),
     );
     const authority = await sendCommitteeHandover(signer, prepared, () => {});
     expect(sent).to.have.length(1);
     expect(sent[0].signatures.map(([index]) => index)).to.deep.equal([0n, 1n]);
-    expect(authority.committee).to.deep.equal(next);
+    expect(authority.committee).to.deep.equal(next.map(vk));
     expect(store.getMaintenanceSigningKeys(ADDRESS)).to.deep.equal([]);
+  });
+
+  it("refuses a new key's missing or bad signature before anything is sent", async () => {
+    const { signer, store, sent } = chain(held);
+    const { update, proofs } = await handover(signer);
+    expect(
+      await rejectionOf(
+        prepareCommitteeHandover(signer, update, proofs.slice(0, 2)),
+      ),
+    ).to.include(
+      `has no signature from ${name(next[2])}, which it brings into the committee`,
+    );
+    const { update: other } = await handover(signer, [
+      next[2],
+      next[0],
+      next[1],
+    ]);
+    expect(
+      await rejectionOf(
+        prepareCommitteeHandover(signer, update, [
+          ...proofs.slice(0, 2),
+          signMaintenanceUpdate(other, next[2]),
+        ]),
+      ),
+    ).to.include(
+      `the signature of ${name(next[2])} on the update at counter 3 does not verify`,
+    );
+    expect(sent).to.have.length(0);
+    expect(store.getMaintenanceSigningKeys(ADDRESS)).to.have.length(3);
   });
 
   it('refuses a new committee that keeps a key this folder holds', async () => {
     const { signer } = chain(held);
+    const { update, proofs } = await handover(signer, [
+      held[2],
+      next[0],
+      next[1],
+    ]);
     expect(
-      await rejectionOf(
-        prepareCommitteeHandover(signer, 'night', ADDRESS, [
-          vk(held[2]),
-          next[0],
-          next[1],
-        ]),
-      ),
+      await rejectionOf(prepareCommitteeHandover(signer, update, proofs)),
     ).to.match(/in the committee being replaced, whose keys this host holds/);
   });
 
   it('refuses when the folder holds fewer keys than have to sign', async () => {
     const { signer } = chain([held[0]]);
+    const { update, proofs } = await handover(signer);
     expect(
-      await rejectionOf(
-        prepareCommitteeHandover(signer, 'night', ADDRESS, next),
-      ),
+      await rejectionOf(prepareCommitteeHandover(signer, update, proofs)),
     ).to.match(/holds 1 of the keys of night's committee and 2 have to sign/);
+  });
+
+  it('refuses an update that does something other than replace the committee', async () => {
+    const { signer } = chain(held);
+    const authority = await signer.getMaintenanceAuthority(ADDRESS);
+    const remove = {
+      kind: 'remove-verifier-key',
+      circuit: 'pause',
+      version: 'v3',
+    } as const;
+    for (const batches of [
+      [[remove]],
+      [[remove], [committeeChange(next.map(vk))]],
+    ]) {
+      const update = buildMaintenanceUpdate({
+        contract: 'night',
+        address: ADDRESS,
+        authority,
+        batches,
+      });
+      expect(
+        await rejectionOf(prepareCommitteeHandover(signer, update, [])),
+      ).to.match(/is not a hand-over/);
+    }
+  });
+
+  it('builds no hand-over to a committee of no key, one key or a key twice', async () => {
+    const { signer } = chain(held);
+    for (const committee of [[], [next[0]], [next[0], next[1], next[0]]]) {
+      expect(await rejectionOf(handover(signer, committee))).to.match(
+        /the new committee: (at least 3 keys|the same key is listed twice)/,
+      );
+    }
   });
 
   it('keeps the held keys when the chain does not hold the new committee afterwards', async () => {
     const { signer, store } = chain(held, false);
-    const prepared = await prepareCommitteeHandover(
-      signer,
-      'night',
-      ADDRESS,
-      next,
-    );
+    const { update, proofs } = await handover(signer);
+    const prepared = await prepareCommitteeHandover(signer, update, proofs);
     expect(
       await rejectionOf(sendCommitteeHandover(signer, prepared, () => {})),
     ).to.match(/is not what the update leaves/);
@@ -246,19 +319,15 @@ describe('committee hand-over', () => {
 
   it('sends nothing once another update moved the counter or the committee', async () => {
     const { signer, move } = chain(held);
-    const prepared = await prepareCommitteeHandover(
-      signer,
-      'night',
-      ADDRESS,
-      next,
-    );
+    const { update, proofs } = await handover(signer);
+    const prepared = await prepareCommitteeHandover(signer, update, proofs);
     move({ committee: held.map(vk), threshold: 2, counter: 4n });
     expect(
       await rejectionOf(
         readyMaintenance(signer, prepared.update, prepared.signatures),
       ),
     ).to.match(/another update landed since it was built/);
-    move({ committee: next, threshold: 2, counter: 3n });
+    move({ committee: next.map(vk), threshold: 2, counter: 3n });
     expect(
       await rejectionOf(
         readyMaintenance(signer, prepared.update, prepared.signatures),

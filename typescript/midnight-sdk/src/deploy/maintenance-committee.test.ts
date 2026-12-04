@@ -4,6 +4,7 @@ import { expect } from 'chai';
 import {
   MAINTENANCE_THRESHOLD,
   MIN_COMMITTEE_SIZE,
+  assertCommitteeShape,
   assertNoKeyKept,
   committeeFromEnv,
   formatVerifyingKey,
@@ -74,6 +75,34 @@ describe('parseCommittee', () => {
         `ecdsa:${'cc'.repeat(33)},schnorr:${KEY_A},schnorr:${KEY_C}`,
       ),
     ).to.throw(/is not a ecdsa verifying key/);
+  });
+});
+
+describe('assertCommitteeShape', () => {
+  const keys = [0, 1, 2, 3].map(() =>
+    ledger.signatureVerifyingKey(ledger.sampleSigningKey()),
+  );
+
+  it('takes three keys or more, none twice, two to sign', () => {
+    expect(() => assertCommitteeShape(keys.slice(0, 3), 2, 'c')).to.not.throw();
+    expect(() => assertCommitteeShape(keys, 2, 'c')).to.not.throw();
+  });
+
+  it('refuses no key, one key, a key twice and any other threshold', () => {
+    expect(() => assertCommitteeShape([], 2, 'c')).to.throw(
+      'c: at least 3 keys are needed for a threshold of 2, got 0',
+    );
+    expect(() => assertCommitteeShape(keys.slice(0, 1), 2, 'c')).to.throw(
+      /got 1/,
+    );
+    expect(() =>
+      assertCommitteeShape([keys[0], keys[1], keys[0]], 2, 'c'),
+    ).to.throw(/listed twice/);
+    for (const threshold of [0, 1, 3]) {
+      expect(() =>
+        assertCommitteeShape(keys.slice(0, 3), threshold, 'c'),
+      ).to.throw(`needs 2 signatures, this one asks for ${threshold}`);
+    }
   });
 });
 

@@ -2,7 +2,8 @@
  * Maintenance updates signed by committee members on their own machines. An
  * update is built into a file with nothing secret in it, each holder signs it
  * with their own key file, and anyone submits it once enough signatures are
- * back.
+ * back. An update that replaces the committee is signed by every key it
+ * brings in too, to show the key is held; those signatures are not sent.
  *
  * What a member signs is the ledger's `MaintenanceUpdate.dataToSign`: the
  * prefix `midnight:contract-maintenance-update-signing-envelope[v3]:`, then
@@ -34,9 +35,9 @@ import {
 } from './chunked-deploy.js';
 import {
   MAINTENANCE_THRESHOLD,
+  assertCommitteeShape,
   formatSignature,
   formatVerifyingKey,
-  parseCommittee,
   parseSignature,
   parseVerifyingKey,
 } from './maintenance-committee.js';
@@ -102,15 +103,20 @@ function toLedgerChange(
   counter: bigint,
 ): ledger.SingleUpdate {
   switch (change.kind) {
-    case 'replace-committee':
+    case 'replace-committee': {
+      const committee = change.committee.map((key) =>
+        parseVerifyingKey(key, 'the new committee'),
+      );
+      assertCommitteeShape(committee, change.threshold, 'the new committee');
       // The ledger wants the new authority one counter past the update's.
       return new ledger.ReplaceAuthority(
         new ledger.ContractMaintenanceAuthority(
-          change.committee.map((key) => parseVerifyingKey(key, 'committee')),
+          committee,
           change.threshold,
           counter + 1n,
         ),
       );
+    }
     case 'remove-verifier-key':
       return new ledger.VerifierKeyRemove(
         change.circuit,
@@ -217,15 +223,10 @@ function parseChange(value: unknown, file: string): MaintenanceChange {
         Array.isArray(change.committee) &&
         change.committee.every((key) => typeof key === 'string')
       ) {
-        const committee = parseCommittee(change.committee.join(','), file);
-        // A lower threshold lets one key change the contract alone, a higher
-        // one locks it once a single key is lost.
-        if (change.threshold !== MAINTENANCE_THRESHOLD) {
-          throw new Error(
-            `${file}: a replacement committee needs ${MAINTENANCE_THRESHOLD} ` +
-              `signatures, this one asks for ${String(change.threshold)}`,
-          );
-        }
+        const committee = change.committee.map((key) =>
+          parseVerifyingKey(key, file),
+        );
+        assertCommitteeShape(committee, change.threshold as number, file);
         return committeeChange(committee);
       }
       break;
@@ -375,20 +376,35 @@ export function describeMaintenanceUpdate(
   return lines;
 }
 
+// The keys a committee replacement brings in. The ledger checks only that a
+// key decodes, so each signs the update to show its holder has it.
+function incomingKeys(changes: readonly MaintenanceChange[]): string[] {
+  return changes.flatMap((change) =>
+    change.kind === 'replace-committee' ? change.committee : [],
+  );
+}
+
 /**
  * One holder's signatures on every update of the file. The key has to be in
- * the committee the file was built against: a signature from anyone else is
- * one the chain would refuse.
+ * the committee the file was built against, whose signatures the chain
+ * checks, or in the committee the file brings in, whose signatures show the
+ * new keys are held and are never sent.
  */
 export function signMaintenanceUpdate(
   update: MaintenanceUpdateFile,
   key: SigningKey,
 ): MaintenanceSignatureFile {
   const signer = formatVerifyingKey(ledger.signatureVerifyingKey(key));
-  if (!update.committee.includes(signer)) {
+  if (
+    !update.committee.includes(signer) &&
+    !incomingKeys(update.updates.flatMap((step) => step.changes)).includes(
+      signer,
+    )
+  ) {
     throw new Error(
       `the key ${signer} is not in the committee this update was built ` +
-        `against (${update.committee.join(', ')}), so the chain would refuse its signature`,
+        `against (${update.committee.join(', ')}) and the update does not ` +
+        'bring it in, so its signature counts for nothing',
     );
   }
   return {
@@ -458,12 +474,16 @@ function verifies(
 /**
  * The file's updates with the holders' signatures in, each checked against
  * the data it signs and placed at its signer's committee index in ascending
- * order. Refuses an update with fewer good signatures than the threshold.
+ * order. Refuses an update with fewer good signatures than the threshold, or
+ * one that replaces the committee without a good signature from every key it
+ * brings in. Those signatures are left out: the chain counts only the
+ * current committee's.
  */
 export function signedMaintenanceUpdates(
   update: MaintenanceUpdateFile,
   signatureFiles: readonly MaintenanceSignatureFile[],
 ): ledger.MaintenanceUpdate[] {
+  const incoming = incomingKeys(update.updates.flatMap((step) => step.changes));
   const bySigner = new Map<string, MaintenanceSignatureFile>();
   for (const file of signatureFiles) {
     if (file.address !== update.address) {
@@ -471,9 +491,13 @@ export function signedMaintenanceUpdates(
         `the signatures of ${file.signer} are for ${file.address}, not ${update.address}`,
       );
     }
-    if (!update.committee.includes(file.signer)) {
+    if (
+      !update.committee.includes(file.signer) &&
+      !incoming.includes(file.signer)
+    ) {
       throw new Error(
-        `${file.signer} is not in the committee the update was built against`,
+        `${file.signer} is not in the committee the update was built ` +
+          'against and the update does not bring it in',
       );
     }
     if (bySigner.has(file.signer)) {
@@ -485,6 +509,7 @@ export function signedMaintenanceUpdates(
     const unsigned = toLedgerUpdate(update.address, step);
     const data = unsigned.dataToSign;
     const good: { index: number; signature: string }[] = [];
+    const signers = new Set<string>();
     for (const [signer, file] of bySigner) {
       const entry = file.signatures.find((e) => e.counter === step.counter);
       if (!entry) continue;
@@ -494,15 +519,24 @@ export function signedMaintenanceUpdates(
             'does not verify: it was made over another update',
         );
       }
-      good.push({
-        index: update.committee.indexOf(signer),
-        signature: entry.signature,
-      });
+      signers.add(signer);
+      const index = update.committee.indexOf(signer);
+      if (index >= 0) good.push({ index, signature: entry.signature });
     }
     if (good.length < update.threshold) {
       throw new Error(
         `the update at counter ${step.counter} has ${good.length} good ` +
           `signature(s) and the committee needs ${update.threshold}`,
+      );
+    }
+    const missing = incomingKeys(step.changes).filter(
+      (key) => !signers.has(key),
+    );
+    if (missing.length > 0) {
+      throw new Error(
+        `the update at counter ${step.counter} has no signature from ` +
+          `${missing.join(', ')}, which it brings into the committee: each ` +
+          'new key signs the update, to show its holder has it',
       );
     }
     return good

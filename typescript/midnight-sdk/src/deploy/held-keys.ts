@@ -32,6 +32,7 @@ import {
   assertNoKeyKept,
   formatVerifyingKey,
   parseSigningKey,
+  parseVerifyingKey,
 } from './maintenance-committee.js';
 import {
   type MaintenanceAuthority,
@@ -40,7 +41,6 @@ import {
   buildMaintenanceUpdate,
   committeeChange,
   maintenanceUpdateProblems,
-  normalizeContractAddress,
   signMaintenanceUpdate,
   signedMaintenanceUpdates,
   verifierKeyChanges,
@@ -202,43 +202,54 @@ function heldCommitteeKeys(
 
 /**
  * The hand-over of a committee whose keys this state folder holds to keys
- * held elsewhere, signed here with as many held keys as the threshold needs.
+ * held elsewhere: an update `committeeUpdate` built, with the signature of
+ * every key it brings in. Signed here with as many held keys as the
+ * threshold needs, and checked in full, so nothing is asked or sent until
+ * every new key has shown it is held.
  */
 export async function prepareCommitteeHandover(
   signer: MidnightSigner,
-  contract: MidnightContractName,
-  rawAddress: string,
-  committee: readonly SignatureVerifyingKey[],
+  update: MaintenanceUpdateFile,
+  incoming: readonly MaintenanceSignatureFile[],
 ): Promise<{
   update: MaintenanceUpdateFile;
   signatures: MaintenanceSignatureFile[];
 }> {
-  const address = normalizeContractAddress(rawAddress);
-  const current = await signer.getMaintenanceAuthority(address);
+  const [change, ...others] = update.updates.flatMap((step) => step.changes);
+  if (
+    update.updates.length !== 1 ||
+    others.length > 0 ||
+    change?.kind !== 'replace-committee'
+  ) {
+    throw new Error(
+      `the update of ${update.contract} does something other than replace ` +
+        'its committee, so it is not a hand-over',
+    );
+  }
+  const current = await signer.getMaintenanceAuthority(update.address);
   const held = heldCommitteeKeys(
-    signer.ownerStore.getMaintenanceSigningKeys(address),
+    signer.ownerStore.getMaintenanceSigningKeys(update.address),
     current.committee,
   );
   if (held.length < current.threshold) {
     throw new Error(
-      `this state folder holds ${held.length} of the keys of ${contract}'s ` +
+      `this state folder holds ${held.length} of the keys of ${update.contract}'s ` +
         `committee and ${current.threshold} have to sign. Have the holders ` +
         'sign a maintenance update instead.',
     );
   }
-  assertNoKeyKept(committee, current.committee);
-  const update = buildMaintenanceUpdate({
-    contract,
-    address,
-    authority: current,
-    batches: [[committeeChange(committee)]],
-  });
-  return {
-    update,
-    signatures: held
+  assertNoKeyKept(
+    change.committee.map((key) => parseVerifyingKey(key, 'the new committee')),
+    current.committee,
+  );
+  const signatures = [
+    ...held
       .slice(0, current.threshold)
       .map((key) => signMaintenanceUpdate(update, key)),
-  };
+    ...incoming,
+  ];
+  await readyMaintenance(signer, update, signatures);
+  return { update, signatures };
 }
 
 /**
