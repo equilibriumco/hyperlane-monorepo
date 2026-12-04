@@ -1,5 +1,5 @@
-//! Native decode of the WarpRoute (`night`) contract's ledger state as served
-//! by the Midnight indexer.
+//! Native decode of the WarpRoute (`night`) contract's ledger state, and of
+//! the IGP's gas prices, as served by the Midnight indexer.
 //!
 //! The contract has no usable generated decoder — its compiled TS `Ledger`
 //! type is empty because the ledger fields live in imported modules. So the
@@ -37,6 +37,14 @@ const ISM_MODULE_TYPE_PATH: [usize; 2] = [1, 5];
 // `delivered` read goes through the toolkit.
 const MAILBOX_NONCE_PATH: [usize; 2] = [1, 7];
 const DISPATCH_HASH_PATH: [usize; 2] = [1, 8];
+
+// Scale fields, also under `[1]`: the decimals sealed at deploy.
+const LOCAL_DECIMALS_PATH: [usize; 2] = [1, 9];
+const MESSAGE_DECIMALS_PATH: [usize; 2] = [1, 10];
+
+// The IGP contract's fields are flat. `remote_gas_data` maps a destination
+// domain to one cell: the exchange rate, the gas price, then the overhead.
+const IGP_REMOTE_GAS_DATA_PATH: [usize; 1] = [4];
 
 /// Length of an encoded `HyperlaneMessage`: version(1) + nonce(4) + origin(4)
 /// + sender(32) + destination(4) + recipient(32) + body(64).
@@ -365,6 +373,94 @@ pub fn decode_dispatch_state(bytes: &[u8]) -> ChainResult<DispatchState> {
         count,
         hash: H256::from(hash),
     })
+}
+
+/// The decimals night was deployed with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NightDecimals {
+    /// NIGHT's own decimals.
+    pub local: u8,
+    /// The decimals of the amount a message carries.
+    pub message: u8,
+}
+
+/// Decode night's sealed decimals from the serialized ledger state.
+pub fn decode_night_decimals(bytes: &[u8]) -> ChainResult<NightDecimals> {
+    let cs = decode_contract_state(bytes)?;
+    let root = cs.data.get_ref();
+    Ok(NightDecimals {
+        local: read_u8(nav(root, &LOCAL_DECIMALS_PATH)?)?,
+        message: read_u8(nav(root, &MESSAGE_DECIMALS_PATH)?)?,
+    })
+}
+
+/// What the IGP charges for gas on one destination chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemoteGasData {
+    /// The destination's native token priced in NIGHT, scaled by 1e10.
+    pub exchange_rate: u128,
+    /// The destination's gas price, in its smallest unit.
+    pub gas_price: u128,
+    /// The gas added to every quote for the destination.
+    pub gas_overhead: u64,
+}
+
+/// An unsigned integer atom of at most `max_len` bytes, which is 16 or less.
+fn uint_from_atom(bytes: &[u8], max_len: usize, what: &str) -> ChainResult<u128> {
+    if bytes.len() > max_len {
+        return Err(HyperlaneMidnightError::StateDecode(format!(
+            "{what} is {} bytes, expected at most {max_len}",
+            bytes.len()
+        ))
+        .into());
+    }
+    let mut le = [0u8; 16];
+    le[..bytes.len()].copy_from_slice(bytes);
+    Ok(u128::from_le_bytes(le))
+}
+
+/// Decode the IGP's gas oracle entries, by destination domain, from the
+/// serialized ledger state.
+pub fn decode_igp_gas_data(bytes: &[u8]) -> ChainResult<BTreeMap<u32, RemoteGasData>> {
+    let cs = decode_contract_state(bytes)?;
+    let map = match nav(cs.data.get_ref(), &IGP_REMOTE_GAS_DATA_PATH)? {
+        StateValue::Map(m) => m,
+        other => {
+            return Err(HyperlaneMidnightError::StateDecode(format!(
+                "expected map for remote_gas_data, got {other:?}"
+            ))
+            .into())
+        }
+    };
+    let mut entries = BTreeMap::new();
+    for entry in map.iter() {
+        let pair = &*entry;
+        let key = pair
+            .0
+            .value
+            .0
+            .first()
+            .map(|atom| &atom.0[..])
+            .unwrap_or(&[]);
+        let domain = uint_from_atom(key, 4, "remote_gas_data key")? as u32;
+        let atoms = cell_atoms(&pair.1)?;
+        let [exchange_rate, gas_price, gas_overhead] = atoms[..] else {
+            return Err(HyperlaneMidnightError::StateDecode(format!(
+                "gas data of domain {domain} has {} atoms, expected 3",
+                atoms.len()
+            ))
+            .into());
+        };
+        entries.insert(
+            domain,
+            RemoteGasData {
+                exchange_rate: uint_from_atom(exchange_rate, 16, "exchange rate")?,
+                gas_price: uint_from_atom(gas_price, 16, "gas price")?,
+                gas_overhead: uint_from_atom(gas_overhead, 8, "gas overhead")? as u64,
+            },
+        );
+    }
+    Ok(entries)
 }
 
 #[cfg(test)]
@@ -914,6 +1010,126 @@ mod tests {
         );
     }
 
+    /// Laid out so the Scale paths line up under `[1]`.
+    fn night_decimals_state_bytes(
+        local: StateValue<DefaultDB>,
+        message: StateValue<DefaultDB>,
+    ) -> Vec<u8> {
+        let mut fields = vec![StateValue::Null; 9];
+        fields.push(local); // [1,9]
+        fields.push(message); // [1,10]
+        state_bytes(ChargedState::new(array(vec![
+            StateValue::Null, // [0] ownership fields (unused here)
+            array(fields),
+        ])))
+    }
+
+    #[test]
+    fn decodes_night_decimals() {
+        for (local, message) in [(6u8, 18u8), (0, 18), (18, 6)] {
+            let bytes = night_decimals_state_bytes(cell(local), cell(message));
+            assert_eq!(
+                decode_night_decimals(&bytes).expect("decode night decimals"),
+                NightDecimals { local, message }
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_decimals_wider_than_u8() {
+        let bytes = night_decimals_state_bytes(cell(6u8), cell(1000u64));
+        let err = decode_night_decimals(&bytes).expect_err("a value no Uint<8> holds");
+        assert!(err.to_string().contains("expected u8 leaf"), "{err}");
+    }
+
+    /// Laid out so `remote_gas_data` sits at the IGP's flat slot `[4]`.
+    fn igp_state_bytes(remote_gas_data: StateValue<DefaultDB>) -> Vec<u8> {
+        let mut fields = vec![StateValue::Null; 4];
+        fields.push(remote_gas_data); // [4]
+        fields.extend(vec![StateValue::Null; 3]);
+        state_bytes(ChargedState::new(array(fields)))
+    }
+
+    fn gas_data_map(entries: Vec<(u32, StateValue<DefaultDB>)>) -> StateValue<DefaultDB> {
+        let mut map = HashMap::<AlignedValue, StateValue<DefaultDB>, DefaultDB>::new();
+        for (domain, data) in entries {
+            map = map.insert(AlignedValue::from(domain), data);
+        }
+        StateValue::Map(map)
+    }
+
+    /// A `RemoteGasData` cell the way the contract stores it.
+    fn gas_data_cell(exchange_rate: u128, gas_price: u128, overhead: u64) -> StateValue<DefaultDB> {
+        cell(AlignedValue::concat(
+            [
+                AlignedValue::from(exchange_rate),
+                AlignedValue::from(gas_price),
+                AlignedValue::from(overhead),
+            ]
+            .iter(),
+        ))
+    }
+
+    // A zero overhead is stored as an empty atom and still counts as one.
+    #[test]
+    fn decodes_igp_gas_data_by_domain() {
+        let bytes = igp_state_bytes(gas_data_map(vec![
+            (11155111, gas_data_cell(850, 300_000_000, 50_000)),
+            (31337, gas_data_cell(u64::MAX as u128, 1, 0)),
+        ]));
+        let entries = decode_igp_gas_data(&bytes).expect("decode IGP gas data");
+        assert_eq!(
+            entries,
+            BTreeMap::from([
+                (
+                    31337,
+                    RemoteGasData {
+                        exchange_rate: u64::MAX as u128,
+                        gas_price: 1,
+                        gas_overhead: 0,
+                    }
+                ),
+                (
+                    11155111,
+                    RemoteGasData {
+                        exchange_rate: 850,
+                        gas_price: 300_000_000,
+                        gas_overhead: 50_000,
+                    }
+                ),
+            ])
+        );
+        assert!(decode_igp_gas_data(&igp_state_bytes(gas_data_map(vec![])))
+            .expect("decode an IGP with no destination")
+            .is_empty());
+    }
+
+    #[test]
+    fn rejects_gas_data_that_is_not_three_values() {
+        let two = cell(AlignedValue::concat(
+            [AlignedValue::from(850u128), AlignedValue::from(1u128)].iter(),
+        ));
+        let err = decode_igp_gas_data(&igp_state_bytes(gas_data_map(vec![(1, two)])))
+            .expect_err("a cell that is not a RemoteGasData");
+        assert!(err.to_string().contains("has 2 atoms, expected 3"), "{err}");
+
+        let err = decode_igp_gas_data(&igp_state_bytes(cell(1u8)))
+            .expect_err("a cell where the map should be");
+        assert!(
+            err.to_string().contains("expected map for remote_gas_data"),
+            "{err}"
+        );
+
+        let wide_key = HashMap::<AlignedValue, StateValue<DefaultDB>, DefaultDB>::new()
+            .insert(AlignedValue::from(1u64 << 32), gas_data_cell(1, 1, 0));
+        let err = decode_igp_gas_data(&igp_state_bytes(StateValue::Map(wide_key)))
+            .expect_err("a key wider than a domain");
+        assert!(
+            err.to_string().contains("remote_gas_data key is 5 bytes"),
+            "{err}"
+        );
+    }
+
     /// The values recorded beside the fixture, from the inputs that made the
     /// state rather than from decoding it.
     #[derive(serde::Deserialize)]
@@ -1040,6 +1256,16 @@ mod tests {
         assert_eq!(
             rebuilt, dispatched.hash,
             "the ids hash to what the contract holds"
+        );
+
+        // The fixture's night copies the devnet's decimals: NIGHT's 6, and 18
+        // on the wire.
+        assert_eq!(
+            decode_night_decimals(&bytes).expect("decode night decimals"),
+            NightDecimals {
+                local: 6,
+                message: 18
+            }
         );
     }
 }

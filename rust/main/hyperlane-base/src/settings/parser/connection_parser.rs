@@ -879,6 +879,15 @@ pub fn build_midnight_connection_conf(
         .end()
         .unwrap_or_default();
 
+    // Which Midnight network this is. Only a local devnet's addresses are not
+    // held to a known list.
+    let network_id: Option<String> = chain
+        .chain(&mut local_err)
+        .get_opt_key("midnightNetworkId")
+        .parse_string()
+        .end()
+        .map(|s| s.to_string());
+
     let submit_timeout = midnight_submit_timeout(
         std::env::var("MIDNIGHT_SUBMIT_TIMEOUT_SECS")
             .ok()
@@ -899,7 +908,8 @@ pub fn build_midnight_connection_conf(
                 toolkit_path,
             )
             .with_delivery_gas(delivery_gas)
-            .with_submit_timeout(submit_timeout?),
+            .with_submit_timeout(submit_timeout?)
+            .with_network_id(network_id),
         ))
     }
 }

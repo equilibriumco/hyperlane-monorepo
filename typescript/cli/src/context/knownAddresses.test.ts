@@ -364,4 +364,86 @@ describe('knownAddressesMiddleware', () => {
     const { test4 } = chainMetadata;
     expect(await knownAddressesMiddleware(argv({ test4 }))).to.equal(undefined);
   });
+
+  describe('with a list for another Midnight chain', () => {
+    // The registry matches the list, and serves a second Midnight chain.
+    function withOther(midnightNetworkId?: string) {
+      return {
+        _: ['warp', 'read'],
+        context: {
+          registry: registry({ addresses: augustRegistry }),
+          chainMetadata: {
+            ...chainMetadata,
+            midnight2: {
+              domainId: 4321,
+              protocol: ProtocolType.Midnight,
+              midnightNetworkId,
+            },
+          },
+        } as unknown as CommandContext,
+      };
+    }
+
+    it('stops a command, since that chain would go unchecked', async () => {
+      for (const network of ['preview', undefined]) {
+        let error: Error | undefined;
+        try {
+          await knownAddressesMiddleware(withOther(network));
+        } catch (e) {
+          error = e as Error;
+        }
+        expect(error?.message).to.equal(
+          'registry address check failed: the known list is for "midnight1", so the registry\'s addresses for midnight2 would not be checked',
+        );
+      }
+    });
+
+    it('lets a command through when that chain is a local devnet', async () => {
+      expect(await knownAddressesMiddleware(withOther('undeployed'))).to.equal(
+        undefined,
+      );
+    });
+  });
+
+  describe('with no list set', () => {
+    function on(midnightNetworkId?: string) {
+      return {
+        ...chainMetadata,
+        midnight1: {
+          ...chainMetadata.midnight1,
+          name: 'midnight1',
+          midnightNetworkId,
+        },
+      } as unknown as ChainMap<ChainMetadata>;
+    }
+
+    beforeEach(() => {
+      delete process.env[KNOWN_ADDRESSES_ENV];
+    });
+
+    it('stops a command on any Midnight network but a local devnet', async () => {
+      for (const network of ['preview', undefined]) {
+        let error: Error | undefined;
+        try {
+          await knownAddressesMiddleware(argv(on(network)));
+        } catch (e) {
+          error = e as Error;
+        }
+        expect(error?.message).to.contain(
+          `registry address check failed: ${KNOWN_ADDRESSES_ENV} is not set, so the registry's addresses for midnight1 cannot be checked`,
+        );
+      }
+    });
+
+    it('lets a command through on a local devnet', async () => {
+      expect(await knownAddressesMiddleware(argv(on('undeployed')))).to.equal(
+        undefined,
+      );
+    });
+
+    it('lets a deploy through, since its addresses do not exist yet', async () => {
+      const deploy = { ...argv(on('preview')), _: ['core', 'deploy'] };
+      expect(await knownAddressesMiddleware(deploy)).to.equal(undefined);
+    });
+  });
 });

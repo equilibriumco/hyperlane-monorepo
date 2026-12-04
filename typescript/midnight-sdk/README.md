@@ -84,8 +84,9 @@ another ISM, is refused by `core deploy` and `core apply`.
 `core deploy` passes one origin's validators (the lowest domain id), the
 chain's `nativeToken.decimals` and one Midnight-only field to the night
 contract's constructor, then sets every other origin's validators through the
-owner, one transaction each. The decimals are fixed for good; `core apply`
-changes the validator sets and the field below. See
+owner, one transaction each. The decimals are fixed for good, so a chain
+whose `nativeToken.decimals` is not NIGHT's 6 is refused before anything is
+deployed; `core apply` changes the validator sets and the field below. See
 `typescript/cli/examples/midnight/core-config.yaml` for a full example.
 
 - **defaultIsm.domains**: `core apply` replaces the set of an origin whose
@@ -109,15 +110,19 @@ changes the validator sets and the field below. See
   the validators. Write the zero address; `core read` reports night's owner,
   which is accepted too. Any other value is refused.
 - **maxTransferAmount**: per-transfer limit in local NIGHT units, as a decimal
-  string or number. `0` or unset at deploy means no limit. With a different
-  value, `core apply` changes it through night's owner-only setter; left out
-  of the config, the deployed limit stays as it is. `core read` reports it as
-  a decimal string.
+  string or number. `0` means no limit. `core deploy` refuses a config without
+  it before it sends anything, and so does a night deploy made through this
+  package without the CLI, so no night is deployed unlimited by omission. With
+  a different value, `core apply` changes it through night's owner-only
+  setter; left out of the config there, the deployed limit stays as it is.
+  `core read` reports it as a decimal string.
 - **requiredHook**: an `interchainGasPaymaster` block here is the IGP that
   `core deploy` deploys beside night. A gas price or exchange rate of zero, or
-  above 2^64 - 1, is refused before anything is deployed, and the deploy
-  prints the price a delivery costs at the values it sets. `hook apply` does
-  the same. night keeps no hook pointer, so `core
+  above 2^64 - 1, is refused before anything is deployed, and so are values
+  that price a delivery of 100,000 gas and its overhead under 0.000001 or over
+  10,000 NIGHT, a rate at the wrong scale. The deploy prints the price a
+  delivery costs at the values it sets. `hook apply` does the same. night
+  keeps no hook pointer, so `core
 read` reports the zero address, and `core apply` refuses the block, which
   would deploy a new IGP that nothing uses. The IGP changes through `hook
 apply`.
@@ -142,8 +147,16 @@ EVM router mints an outbound one to the last 20 bytes, and neither refunds.
 The SDK applies the same rules in `WarpCore.validateRecipient`, so a transfer
 built without the CLI gets them too. The Midnight token adapter applies the EVM
 rules as well, and also takes the 32-byte zero-padded form of an EVM address,
-which `WarpCore.validateRecipient` refuses. The transaction builder refuses an
-all-zero recipient on every route.
+which `WarpCore.validateRecipient` refuses.
+
+The transaction builder, `getRemoteTransferTransaction` in this package, takes
+the recipient as 32 bytes and refuses an all-zero one on every route. A domain
+number does not say what kind of address the destination takes, so the caller
+names the destination's protocol in `destinationProtocol`, and the builder
+refuses to build without it. Toward an EVM chain it refuses 32 bytes whose
+first 12 are not zero. The token adapter passes the protocol from the chain
+metadata, and `unknown` for a destination it has no metadata for, which gets
+only the rules of every route.
 
 ## Transfers out at the same time
 
@@ -210,16 +223,38 @@ with a Midnight chain are checked, so nothing changes for other chains:
   The core addresses of the two chains the file names, the route's token on
   each and the remote token's ISM must match one deployment entry (a `null`
   field in the entry is skipped), or the command stops with
-  `registry address check failed: ...`. Unset, the command warns once that the
-  addresses were not checked.
+  `registry address check failed: ...`. Unset, the command stops the same way
+  when the registry serves a Midnight chain on any network but a local devnet
+  (`midnightNetworkId: undeployed`); on a local devnet it warns once that the
+  addresses were not checked. A file written for another Midnight chain than
+  one the registry serves stops the command too, since that chain's addresses
+  would go unchecked.
 - **knownAddresses** (`HYP_KNOWNADDRESSES=\<path>`): the same check in the
   relayer and the validator at startup, on the core addresses of those chains
-  in the config the agent will actually use. When the matching entry records
+  in the config the agent will actually use. The matching entry records
+  `midnightDeployBlock`, the block night was deployed in, and
   `remoteDeployBlock`, the block the route's token on the other chain was
-  deployed in, an agent that loads that chain also stops when its
-  `index.from` is later: it would never see a transfer made before it. Unset,
-  an agent with a Midnight chain warns that the addresses were not checked.
-  The scraper does not check.
+  deployed in. An agent stops when its `index.from` for either chain is
+  later: it would never see a transfer made before it. An agent with a
+  Midnight chain off a local devnet also stops when the entry lacks the block
+  of a chain it loads; one that loads only the other chain checks that block
+  only when the entry records it. Unset, an agent with a Midnight chain does
+  not start, unless the chain's `midnightNetworkId` is `undeployed`, a local
+  devnet: there it warns that the addresses were not checked. A Midnight chain
+  off the devnet must also be the one the list names. The scraper does not
+  check.
+- **The route, at start**: with a list, the relayer reads night's decimals and
+  the remote token's decimals and scale, and stops when night's own decimals
+  are not NIGHT's 6, or when 10^decimals x scale differs, the rule
+  `warp deploy` and `warp apply` check. It also reads each IGP's rates for the
+  other chain, and stops when a delivery of 100,000 gas and its overhead costs
+  under 0.000001 or over 10,000 of the token it is paid in. A read of the
+  Midnight indexer that gets no answer within a minute stops it too. Each stop
+  starts with `route check failed`.
+- **deliveryGas**: with `onChainFeeQuoting` in its `gasPaymentEnforcement`, the
+  relayer does not start while a Midnight chain it delivers to has no
+  `deliveryGas`: the figure would be zero and a message would pass whatever it
+  paid.
 
 `core deploy` and `warp deploy` create new addresses, so they do not check;
 after a Midnight deploy, add the addresses to the known list from the deploy

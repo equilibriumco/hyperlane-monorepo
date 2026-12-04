@@ -298,10 +298,16 @@ export class MidnightIgpHookWriter
 const MAX_GAS_ORACLE_VALUE = 2n ** 64n - 1n;
 const TOKEN_EXCHANGE_RATE_SCALE = 10n ** 10n;
 const QUOTE_REFERENCE_GAS = 100_000n;
+// A delivery of the reference gas has to cost 0.000001 to 10,000 NIGHT, here
+// in micro-NIGHT; outside it a rate was written at the wrong scale. The
+// relayer holds the IGPs of a route to the same window when it starts.
+const MIN_REFERENCE_QUOTE = 1n;
+const MAX_REFERENCE_QUOTE = 10_000n * 10n ** 6n;
 
 type OracleRates = { gasPrice: string; tokenExchangeRate: string };
 
 export function assertIgpOracles(config: {
+  overhead?: Record<string | number, number>;
   oracleConfig?: Record<string | number, OracleRates>;
 }): void {
   for (const [domain, oracle] of Object.entries(config.oracleConfig ?? {})) {
@@ -318,7 +324,30 @@ export function assertIgpOracles(config: {
         );
       }
     }
+    const overhead = BigInt(config.overhead?.[domain] ?? 0);
+    const quote = referenceQuote(oracle, overhead);
+    if (quote < MIN_REFERENCE_QUOTE || quote > MAX_REFERENCE_QUOTE) {
+      throw new Error(
+        `IGP rates for ${domain} price a delivery of ${QUOTE_REFERENCE_GAS} ` +
+          `gas and ${overhead} gas of overhead at ` +
+          `${fromWei(quote.toString(), 6)} NIGHT, outside 0.000001 to 10000 ` +
+          `NIGHT (gasPrice ${oracle.gasPrice}, tokenExchangeRate ` +
+          `${oracle.tokenExchangeRate}). tokenExchangeRate is scaled by 1e10 ` +
+          '(10000000000 is a rate of one)',
+      );
+    }
   }
+}
+
+// (gas + overhead) x gasPrice x rate / 1e10, in micro-NIGHT, as the IGP
+// quotes it.
+function referenceQuote(oracle: OracleRates, overhead: bigint): bigint {
+  return (
+    ((QUOTE_REFERENCE_GAS + overhead) *
+      BigInt(oracle.gasPrice) *
+      BigInt(oracle.tokenExchangeRate)) /
+    TOKEN_EXCHANGE_RATE_SCALE
+  );
 }
 
 // Overhead is stored with the oracle pair, and the contract rejects a zero
@@ -339,18 +368,13 @@ export function assertOverheadDomainsHaveOracles(config: {
   }
 }
 
-// The price a rate gives, so a rate off by orders of magnitude shows before
-// anything is paid with it: (gas + overhead) x gasPrice x rate / 1e10.
+// The price a rate gives, so it shows before anything is paid with it.
 export function igpQuoteLine(
   domain: number,
   oracle: OracleRates,
   overhead: bigint,
 ): string {
-  const quote =
-    ((QUOTE_REFERENCE_GAS + overhead) *
-      BigInt(oracle.gasPrice) *
-      BigInt(oracle.tokenExchangeRate)) /
-    TOKEN_EXCHANGE_RATE_SCALE;
+  const quote = referenceQuote(oracle, overhead);
   return (
     `IGP rates for domain ${domain}: a delivery of ${QUOTE_REFERENCE_GAS} gas ` +
     `costs ${fromWei(quote.toString(), 6)} NIGHT once the IGP adds its ` +

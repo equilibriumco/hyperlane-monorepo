@@ -4,6 +4,8 @@ import {
 } from '../hook/hook-artifact-manager.js';
 import { assertOwnerKept } from '../utils/errors.js';
 
+import { parseMaxTransferAmount } from './night-args.js';
+
 type OracleRates = { gasPrice: string; tokenExchangeRate: string };
 
 interface IgpBlock {
@@ -26,10 +28,12 @@ function isIgpBlock(hook: unknown): hook is IgpBlock {
 // before anything is sent.
 export function assertCoreDeployConfig(config: {
   owner?: string;
+  maxTransferAmount?: string | number;
   defaultHook?: unknown;
   requiredHook?: unknown;
 }): void {
   assertOwnerKept('night', config.owner);
+  parseMaxTransferAmount(config.maxTransferAmount);
   for (const hook of [config.defaultHook, config.requiredHook]) {
     if (!isIgpBlock(hook)) continue;
     assertOwnerKept('the IGP', hook.owner);

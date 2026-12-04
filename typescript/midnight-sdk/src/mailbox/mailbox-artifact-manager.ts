@@ -31,6 +31,7 @@ import type { MidnightTransaction } from '../utils/types.js';
 import { MidnightReadClient } from '../clients/read-client.js';
 import { MidnightSigner, requireMidnightSigner } from '../clients/signer.js';
 import {
+  NIGHT_DECIMALS,
   nightConstructorArgs,
   parseMaxTransferAmount,
 } from '../deploy/night-args.js';
@@ -131,6 +132,13 @@ export class MidnightMailboxWriter
       throw new Error(
         `chain metadata for ${this.metadata.name} has no nativeToken.decimals — ` +
           `required to seal the night contract's local decimals`,
+      );
+    }
+    if (localDecimals !== NIGHT_DECIMALS) {
+      throw new Error(
+        `chain metadata for ${this.metadata.name} has nativeToken.decimals ` +
+          `${localDecimals}, but NIGHT has ${NIGHT_DECIMALS}: night would seal ` +
+          `it and move every amount at the wrong scale`,
       );
     }
     const domainId = BigInt(this.metadata.domainId);

@@ -89,6 +89,32 @@ describe('Midnight IGP writer', () => {
         ).to.match(/^IGP (gasPrice|tokenExchangeRate) for 11155111 is 0/);
       }
     });
+
+    it('takes the preview rates and refuses a rate at the wrong scale', async () => {
+      // The preview IGP's rates for Sepolia: 3.825 NIGHT for the reference.
+      const preview = { gasPrice: '300000000', tokenExchangeRate: '850' };
+      expect(
+        await writer.update(
+          deployed(igpConfig({ oracleConfig: { [SEPOLIA]: preview } })),
+        ),
+      ).to.have.length(1);
+
+      // A rate 1e10 too high, and rates that price the delivery at nothing.
+      for (const oracle of [
+        { ...preview, tokenExchangeRate: '8500000000000' },
+        { gasPrice: '1', tokenExchangeRate: '1' },
+      ]) {
+        expect(
+          await rejectionOf(
+            writer.update(
+              deployed(igpConfig({ oracleConfig: { [SEPOLIA]: oracle } })),
+            ),
+          ),
+        ).to.match(
+          /^IGP rates for 11155111 price a delivery of 100000 gas and 50000 gas of overhead at [\d.]+ NIGHT, outside 0.000001 to 10000 NIGHT/,
+        );
+      }
+    });
   });
 
   describe('create', () => {

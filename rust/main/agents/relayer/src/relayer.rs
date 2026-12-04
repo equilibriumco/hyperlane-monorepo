@@ -156,6 +156,10 @@ impl BaseAgent for Relayer {
     {
         Self::reset_critical_errors(&settings, &chain_metrics);
         settings.check_known_addresses()?;
+        #[cfg(feature = "midnight")]
+        settings.check_midnight_delivery_gas()?;
+        #[cfg(feature = "midnight")]
+        settings.check_midnight_route(&core_metrics).await?;
 
         let start = Instant::now();
 
