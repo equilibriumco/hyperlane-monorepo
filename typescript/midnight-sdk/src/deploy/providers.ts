@@ -10,6 +10,7 @@ import {
 
 import {
   waitForSync,
+  walletPartFailure,
   type WalletContext,
   type WalletEndpoints,
 } from './wallet.js';
@@ -52,15 +53,25 @@ export async function createProviders(
     getCoinPublicKey: () => shielded.coinPublicKey.toHexString(),
     getEncryptionPublicKey: () => shielded.encryptionPublicKey.toHexString(),
     async balanceTx(tx, ttl) {
-      const recipe = await wallet.balanceUnboundTransaction(
-        wallet.adoptTransaction(tx.serialize(), 'Unbound'),
-        { ttl: ttl ?? new Date(Date.now() + TX_TTL_SECONDS * 1000) },
-      );
-      // Signs the unshielded-offer inputs any `receiveUnshielded` circuit
-      // produces; without it the chain rejects with error 192.
-      const signed = await wallet.signRecipe(recipe, (payload) =>
-        unshieldedKeystore.signDataAsync(payload),
-      );
+      const signed = await wallet
+        .balanceUnboundTransaction(
+          wallet.adoptTransaction(tx.serialize(), 'Unbound'),
+          { ttl: ttl ?? new Date(Date.now() + TX_TTL_SECONDS * 1000) },
+        )
+        // Signs the unshielded-offer inputs any `receiveUnshielded` circuit
+        // produces; without it the chain rejects with error 192.
+        .then((recipe) =>
+          wallet.signRecipe(recipe, (payload) =>
+            unshieldedKeystore.signDataAsync(payload),
+          ),
+        )
+        .catch((error: unknown) => {
+          throw walletPartFailure(
+            'the wallet could not balance the transaction',
+            error,
+          );
+        });
+      // Proving the wallet's part is the proof server's work, not the wallet's.
       return (await wallet.finalizeRecipe(signed)).serialize();
     },
   });

@@ -1,5 +1,7 @@
 import { strip0x } from '@hyperlane-xyz/utils';
 
+const BLOCK_QUERY_TIMEOUT_MS = 30_000;
+
 // The indexer is the read path for chain state; the node RPC exposes no
 // query surface comparable to EVM JSON-RPC.
 export class MidnightIndexerClient {
@@ -8,11 +10,13 @@ export class MidnightIndexerClient {
   async query<T>(
     query: string,
     variables?: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<T> {
     const response = await fetch(this.graphqlUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ query, variables }),
+      signal,
     });
     if (!response.ok) {
       throw new Error(
@@ -42,6 +46,20 @@ export class MidnightIndexerClient {
       throw new Error('Midnight indexer has no blocks yet');
     }
     return data.block.height;
+  }
+
+  /** The latest block, or the one at `height`; null when there is none. */
+  async block(
+    height?: number,
+  ): Promise<{ height: number; hash: string } | null> {
+    const data = await this.query<{
+      block: { height: number; hash: string } | null;
+    }>(
+      `query ($offset: BlockOffset) { block(offset: $offset) { height hash } }`,
+      height === undefined ? undefined : { offset: { height } },
+      AbortSignal.timeout(BLOCK_QUERY_TIMEOUT_MS),
+    );
+    return data.block;
   }
 
   // The transaction behind the contract's newest state the indexer serves. It

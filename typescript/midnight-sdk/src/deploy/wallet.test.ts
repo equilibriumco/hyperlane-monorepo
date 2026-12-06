@@ -10,13 +10,21 @@ import {
   WatchTimeoutError,
 } from '@midnight-ntwrk/midnight-js-types';
 import * as ledger from '@midnightntwrk/ledger-v9';
-import { InsufficientDustForFeeError } from '@midnightntwrk/wallet-sdk';
+import {
+  IndexerLiveness,
+  InsufficientDustForFeeError,
+} from '@midnightntwrk/wallet-sdk';
 import type { FacadeState } from '@midnightntwrk/wallet-sdk';
 
+import { WalletPartError } from './wallet-state.js';
 import {
+  type RestoredKeys,
   type WalletContext,
+  holdsSeedKeys,
   minimumDustSpecks,
   registerNightForDust,
+  syncsWhileMoving,
+  walletPartFailure,
 } from './wallet.js';
 
 const ONE_NIGHT = 1_000_000n;
@@ -284,5 +292,156 @@ describe('registerNightForDust', () => {
       ),
     );
     expect(message).to.match(/ fund it with more NIGHT\.$/);
+  });
+});
+
+describe('walletPartFailure', () => {
+  it("marks a failure as the wallet's own part, by a name its text keeps", () => {
+    const cause = new Error('no coins to spend');
+    const marked = walletPartFailure(
+      'the wallet could not balance the transaction',
+      cause,
+    );
+    expect(marked).to.be.instanceOf(WalletPartError);
+    expect((marked as Error).message).to.equal(
+      'the wallet could not balance the transaction: no coins to spend',
+    );
+    expect((marked as Error).cause).to.equal(cause);
+    expect(String(marked)).to.match(/^WalletPartError: /);
+  });
+
+  it('passes a shortfall on unmarked, which a fresh sync would only show again', () => {
+    const shortfalls = [
+      feeShortfall({ _tag: 'Unreachable', reason: 'ExceedsCap' }),
+      new Error('Insufficient Funds: could not balance the transaction'),
+    ];
+    for (const shortfall of shortfalls) {
+      expect(walletPartFailure('the wallet could not pay', shortfall)).to.equal(
+        shortfall,
+      );
+    }
+  });
+});
+
+describe('holdsSeedKeys', () => {
+  // What the wallet SDK showed for a state synced for this seed.
+  const seedHex = '00'.repeat(31) + '07';
+  const keys = (
+    shielded = '9fde3680d0fad70b1580547cb9deafd8368275d8d5901346a6a6b6de8f27e90f',
+    unshielded = '858e15688269a8d8d5c1f75b3c6023b7f7f6186163aae94c01d9aab4093bf7ae',
+    dust = 11415432374721275515907215410922361621008777665337734565747439386527958811691n,
+  ): RestoredKeys => ({
+    shielded: { coinPublicKey: { toHexString: () => shielded } },
+    unshielded: { address: { hexString: unshielded } },
+    dust: { publicKey: dust },
+  });
+  const other = '11'.repeat(32);
+
+  it("accepts a state synced for the seed's keys", () => {
+    expect(holdsSeedKeys(seedHex, 'undeployed', keys())).to.equal(true);
+  });
+
+  it("refuses a state with another wallet's key in any part", () => {
+    expect(holdsSeedKeys(seedHex, 'undeployed', keys(other))).to.equal(false);
+    expect(
+      holdsSeedKeys(seedHex, 'undeployed', keys(undefined, other)),
+    ).to.equal(false);
+    expect(
+      holdsSeedKeys(seedHex, 'undeployed', keys(undefined, undefined, 1n)),
+    ).to.equal(false);
+  });
+
+  it('refuses the state for another seed', () => {
+    expect(
+      holdsSeedKeys('00'.repeat(31) + '08', 'undeployed', keys()),
+    ).to.equal(false);
+  });
+});
+
+describe('syncsWhileMoving', () => {
+  const QUIET_MS = 50;
+  const inSync = IndexerLiveness.InSync({
+    indexerHeight: 10n,
+    finalizedHeight: 10n,
+  });
+  const behind = IndexerLiveness.Behind({
+    indexerHeight: 1n,
+    finalizedHeight: 10n,
+    lag: 9n,
+  });
+
+  function progress(
+    read: bigint,
+    synced = false,
+    liveness: IndexerLiveness.IndexerLiveness = inSync,
+  ): FacadeState {
+    return {
+      isSynced: synced,
+      shielded: { progress: { appliedIndex: read } },
+      dust: { progress: { appliedIndex: read } },
+      unshielded: { progress: { appliedId: read, indexerLiveness: liveness } },
+    } as unknown as FacadeState;
+  }
+
+  // The wallet reports its state every 10 ms, moving or not.
+  async function syncing(
+    report: (tick: number) => FacadeState,
+    indexerAnswers: () => Promise<boolean>,
+  ): Promise<boolean> {
+    let tick = 0;
+    const state = new Rx.BehaviorSubject(report(tick));
+    const timer = setInterval(() => state.next(report(++tick)), 10);
+    try {
+      return await syncsWhileMoving(
+        { wallet: { state: () => state } } as unknown as WalletContext,
+        QUIET_MS,
+        indexerAnswers,
+      );
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  it('waits past the quiet limit for a sync that keeps moving', async () => {
+    const synced = await syncing(
+      (tick) => progress(BigInt(tick), tick >= 20),
+      async () => true,
+    );
+    expect(synced).to.equal(true);
+  });
+
+  it('gives up on a sync that reads nothing further while the indexer answers', async () => {
+    expect(
+      await syncing(
+        () => progress(3n),
+        async () => true,
+      ),
+    ).to.equal(false);
+  });
+
+  it('waits on while the wallet finds the indexer behind', async () => {
+    let asked = 0;
+    const synced = await syncing(
+      (tick) => (tick < 15 ? progress(3n, false, behind) : progress(3n, true)),
+      async () => {
+        asked += 1;
+        return true;
+      },
+    );
+    expect(synced).to.equal(true);
+    expect(asked).to.equal(0);
+  });
+
+  it('waits on while the indexer does not answer', async () => {
+    let asked = 0;
+    const synced = await syncing(
+      (tick) => progress(3n, tick >= 15),
+      async () => {
+        asked += 1;
+        return false;
+      },
+    );
+    expect(synced).to.equal(true);
+    expect(asked).to.be.greaterThan(0);
   });
 });
