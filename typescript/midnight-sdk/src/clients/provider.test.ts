@@ -96,7 +96,6 @@ describe('MidnightProvider.getRemoteTransferTransaction', () => {
     for (const destinationProtocol of [
       ProtocolType.Midnight,
       ProtocolType.Sealevel,
-      ProtocolType.Unknown,
     ]) {
       const tx = await transfer({ destinationProtocol, recipient: HIGH_BYTES });
       expect(tx.args?.[1]).to.deep.equal(
@@ -105,10 +104,16 @@ describe('MidnightProvider.getRemoteTransferTransaction', () => {
     }
   });
 
-  // A caller that leaves the kind out, or misspells it, would otherwise get no
-  // EVM check at all.
+  // A caller that leaves the kind out, misspells it or says unknown would
+  // otherwise get no EVM check at all.
   it('refuses to build without the kind of chain the transfer goes to', async () => {
-    for (const destinationProtocol of [undefined, '', 'evm', 'Ethereum']) {
+    for (const destinationProtocol of [
+      undefined,
+      '',
+      'evm',
+      'Ethereum',
+      ProtocolType.Unknown,
+    ]) {
       expect(
         await refusal({
           destinationProtocol: destinationProtocol as ProtocolType,

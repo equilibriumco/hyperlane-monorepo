@@ -268,10 +268,13 @@ export class MidnightProvider implements IProvider<MidnightTransaction> {
     if (recipient.every((b) => b === 0)) {
       throw new Error('recipient must not be all zero');
     }
-    if (!Object.values(ProtocolType).includes(req.destinationProtocol)) {
+    const knownProtocols: ProtocolType[] = Object.values(ProtocolType).filter(
+      (p) => p !== ProtocolType.Unknown,
+    );
+    if (!knownProtocols.includes(req.destinationProtocol)) {
       throw new Error(
         'destinationProtocol must say what kind of chain the transfer goes to ' +
-          `(${Object.values(ProtocolType).join(', ')}), got ${req.destinationProtocol}: ` +
+          `(${knownProtocols.join(', ')}), got ${req.destinationProtocol}: ` +
           'the recipient is checked against it',
       );
     }
