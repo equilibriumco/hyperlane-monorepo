@@ -8,6 +8,7 @@ import { assertCoreDeployConfig } from './core-deploy-config.js';
 function coreConfig(igp: Record<string, unknown> = {}) {
   return {
     owner: ZERO_ADDRESS_HEX_32,
+    maxTransferAmount: '1000000000',
     defaultHook: { type: 'merkleTreeHook' },
     requiredHook: {
       type: 'interchainGasPaymaster',
@@ -36,6 +37,16 @@ describe('assertCoreDeployConfig', () => {
     );
   });
 
+  it('refuses a config that does not say the transfer limit', () => {
+    const { maxTransferAmount: _, ...noLimit } = coreConfig();
+    expect(() => assertCoreDeployConfig(noLimit)).to.throw(
+      'maxTransferAmount is missing from the config',
+    );
+    expect(() =>
+      assertCoreDeployConfig({ ...coreConfig(), maxTransferAmount: '0' }),
+    ).not.to.throw();
+  });
+
   it('refuses IGP values the IGP would refuse after night is deployed', () => {
     expect(() =>
       assertCoreDeployConfig(
@@ -46,6 +57,20 @@ describe('assertCoreDeployConfig', () => {
         }),
       ),
     ).to.throw('IGP gasPrice for sepolia is 0');
+    expect(() =>
+      assertCoreDeployConfig(
+        coreConfig({
+          oracleConfig: {
+            sepolia: {
+              gasPrice: '300000000',
+              tokenExchangeRate: '8500000000000',
+            },
+          },
+        }),
+      ),
+    ).to.throw(
+      'IGP rates for sepolia price a delivery of 100000 gas and 50000 gas of overhead at 38250000000 NIGHT',
+    );
     expect(() =>
       assertCoreDeployConfig(coreConfig({ overhead: { holesky: 50_000 } })),
     ).to.throw(

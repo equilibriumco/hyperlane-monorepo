@@ -5,6 +5,10 @@ import type { ResolvedValidatorSet } from '../ism/validators.js';
 // contracts repo's Scale module before changing this.
 export const MESSAGE_DECIMALS = 18n;
 
+// NIGHT's own decimals. night seals them at deploy and scales every amount by
+// them, so no other value is deployed.
+export const NIGHT_DECIMALS = 6;
+
 const UINT128_MAX = (1n << 128n) - 1n;
 
 export interface NightConstructorInputs {
@@ -21,11 +25,17 @@ export interface NightConstructorInputs {
 }
 
 // `maxTransferAmount` arrives from the core deploy config as a decimal string
-// or number; unset means no limit.
+// or number. Left out, night would be deployed with no limit and nobody would
+// have chosen that, so no limit has to be written, as '0'.
 export function parseMaxTransferAmount(
   value: string | number | undefined,
 ): bigint {
-  if (value === undefined) return 0n;
+  if (value === undefined) {
+    throw new Error(
+      'maxTransferAmount is missing from the config: set the most one ' +
+        "transfer may move, in local NIGHT units, or '0' for no limit",
+    );
+  }
   const text = String(value);
   if (!/^\d+$/.test(text)) {
     throw new Error(

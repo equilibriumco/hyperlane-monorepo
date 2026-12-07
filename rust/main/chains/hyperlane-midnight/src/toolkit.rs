@@ -84,6 +84,9 @@ pub struct DryRunResponse {
 pub struct SubmitResponse {
     #[serde(default)]
     pub tx_hash: Option<String>,
+    /// What the chain recorded for the transaction.
+    #[serde(default)]
+    pub status: Option<String>,
     #[serde(default)]
     #[allow(dead_code)]
     pub block_height: Option<u64>,
@@ -179,6 +182,30 @@ pub async fn query_wallet_balance(
     })
 }
 
+/// What the chain records for a transaction it applied in full.
+const APPLIED_IN_FULL: &str = "SucceedEntirely";
+
+/// A hash alone does not say the transaction did anything: the chain can
+/// record one as failed, or as applied in part. Only an answer that names a
+/// full success counts as executed.
+fn check_applied_in_full(
+    status: Option<&str>,
+    tx_hash: &str,
+    raw: &str,
+) -> Result<(), HyperlaneMidnightError> {
+    match status {
+        Some(APPLIED_IN_FULL) => Ok(()),
+        Some(status) => Err(HyperlaneMidnightError::NotAppliedInFull {
+            tx_hash: tx_hash.to_string(),
+            status: status.to_string(),
+        }),
+        None => Err(HyperlaneMidnightError::SubmitterMalformed {
+            message: "missing `status` in response".to_string(),
+            raw: truncate(raw, 1024),
+        }),
+    }
+}
+
 #[derive(Debug)]
 pub struct ToolkitOutcome {
     /// Transaction hash (Midnight 32 bytes packed into the low end of H512).
@@ -247,6 +274,7 @@ pub async fn submit_handle(
             message: "missing `txHash` in response".to_string(),
             raw: truncate(&raw, 1024),
         })?;
+    check_applied_in_full(response.status.as_deref(), &tx_hash, &raw)?;
 
     let fee_specks = response
         .fee_specks
@@ -440,6 +468,7 @@ pub async fn announce_tx(
             message: "missing `txHash` in response".to_string(),
             raw: truncate(&raw, 1024),
         })?;
+    check_applied_in_full(response.status.as_deref(), &tx_hash, &raw)?;
 
     let fee_specks = response
         .fee_specks
