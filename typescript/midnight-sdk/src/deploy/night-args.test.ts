@@ -20,8 +20,12 @@ const validatorSet = {
 };
 
 describe('parseMaxTransferAmount', () => {
-  it('defaults to no limit', () => {
-    expect(parseMaxTransferAmount(undefined)).to.equal(0n);
+  it('refuses a missing limit, and takes 0 as no limit', () => {
+    expect(() => parseMaxTransferAmount(undefined)).to.throw(
+      'maxTransferAmount is missing from the config',
+    );
+    expect(parseMaxTransferAmount('0')).to.equal(0n);
+    expect(parseMaxTransferAmount(0)).to.equal(0n);
   });
 
   it('accepts a decimal string or a number', () => {

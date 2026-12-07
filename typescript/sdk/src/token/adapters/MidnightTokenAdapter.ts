@@ -6,6 +6,7 @@ import {
   Address,
   Domain,
   Numberish,
+  ProtocolType,
   addressToBytes32,
   assert,
   isEVMLike,
@@ -207,11 +208,18 @@ export class BaseMidnightHypTokenAdapter
         '(set igpTokenAddressOrDenom on the warp route token)',
     );
 
+    // A destination this multi-provider has no metadata for is passed as
+    // unknown, and only the rules of every route apply to its recipient.
+    const destinationProtocol =
+      this.multiProvider.tryGetChainMetadata(params.destination)?.protocol ??
+      ProtocolType.Unknown;
+
     return this.provider.getRemoteTransferTransaction({
       signer: params.fromAccountOwner,
       tokenAddress: this.tokenAddress,
       destinationDomainId: params.destination,
-      recipient: this.recipientBytes32(params.destination, params.recipient),
+      destinationProtocol,
+      recipient: this.recipientBytes32(destinationProtocol, params.recipient),
       amount: params.weiAmountOrId.toString(),
       customHookAddress: params.customHook,
       gasLimit: '',
@@ -222,15 +230,16 @@ export class BaseMidnightHypTokenAdapter
     });
   }
 
-  // The transaction builder only sees a domain id, so the destination's
-  // address rules are applied here, where the chain metadata is known.
-  private recipientBytes32(destination: Domain, recipient: Address): string {
-    const protocol =
-      this.multiProvider.tryGetChainMetadata(destination)?.protocol;
-    const bytes32 =
-      protocol && isEVMLike(protocol)
-        ? evmMintableRecipientBytes32(recipient)
-        : addressToBytes32(recipient);
+  // The transaction builder takes 32 bytes and checks them against the
+  // destination's kind. An address is brought to that form here, where an EVM
+  // one may still be 20 bytes, and its rule is applied on the way.
+  private recipientBytes32(
+    destinationProtocol: ProtocolType,
+    recipient: Address,
+  ): string {
+    const bytes32 = isEVMLike(destinationProtocol)
+      ? evmMintableRecipientBytes32(recipient)
+      : addressToBytes32(recipient);
     return strip0x(bytes32);
   }
 }

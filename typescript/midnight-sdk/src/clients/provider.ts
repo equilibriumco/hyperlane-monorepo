@@ -19,6 +19,7 @@ import {
   TokenType,
 } from '@hyperlane-xyz/provider-sdk/altvm';
 import type { WarpArtifactConfig } from '@hyperlane-xyz/provider-sdk/warp';
+import { ProtocolType, isEVMLike } from '@hyperlane-xyz/utils';
 
 import { bytesToHex, hexToBytes } from '../utils/conversion.js';
 import type { MidnightTransaction } from '../utils/types.js';
@@ -26,6 +27,13 @@ import type { MidnightTransaction } from '../utils/types.js';
 import { MidnightIndexerClient } from './indexer.js';
 import { MidnightReadClient } from './read-client.js';
 import { readDestinationGas, readRemoteRouters } from './state.js';
+
+// What the transfer builder takes: the shared request, and the kind of chain
+// the transfer goes to. A domain number does not say it, and the recipient is
+// checked against it.
+export type ReqMidnightRemoteTransfer = ReqRemoteTransfer & {
+  destinationProtocol: ProtocolType;
+};
 
 // Fallback when the night contract holds no destination_gas for a domain;
 // callers override via customHookMetadata / gasLimit.
@@ -249,7 +257,7 @@ export class MidnightProvider implements IProvider<MidnightTransaction> {
   // Builds the transferRemote call plus the payForGas follow-up the signer runs
   // once the messageId is known.
   async getRemoteTransferTransaction(
-    req: ReqRemoteTransfer,
+    req: ReqMidnightRemoteTransfer,
   ): Promise<MidnightTransaction> {
     const recipient = hexToBytes(req.recipient);
     if (recipient.length !== 32) {
@@ -259,6 +267,23 @@ export class MidnightProvider implements IProvider<MidnightTransaction> {
     }
     if (recipient.every((b) => b === 0)) {
       throw new Error('recipient must not be all zero');
+    }
+    if (!Object.values(ProtocolType).includes(req.destinationProtocol)) {
+      throw new Error(
+        'destinationProtocol must say what kind of chain the transfer goes to ' +
+          `(${Object.values(ProtocolType).join(', ')}), got ${req.destinationProtocol}: ` +
+          'the recipient is checked against it',
+      );
+    }
+    // An EVM router mints to the last 20 bytes and reverts on anything in the
+    // first 12. night has no refund, so that NIGHT would stay in the escrow.
+    if (
+      isEVMLike(req.destinationProtocol) &&
+      recipient.subarray(0, 12).some((b) => b !== 0)
+    ) {
+      throw new Error(
+        `recipient ${req.recipient} is not an EVM address: the first 12 of its 32 bytes must be zero, or the destination cannot mint to it`,
+      );
     }
     if (!req.customHookAddress) {
       throw new Error(

@@ -23,12 +23,19 @@ pub struct ConnectionConf {
     pub toolkit_path: Option<String>,
     /// The gas a delivery on this chain is reported to cost, in the origin
     /// IGP's gas unit, so the fee-quoting gas payment policy can hold a
-    /// message to its payment. Zero (the default) reports no estimate, which
-    /// leaves that policy permissive.
+    /// message to its payment. Zero (the default) reports no estimate, and a
+    /// relayer with that policy does not start on it.
     pub delivery_gas: U256,
     /// How long a `submit`, `announce` or `balance` call may run.
     pub submit_timeout: Duration,
+    /// The Midnight network this chain is, the chain config's
+    /// `midnightNetworkId`. Unset is taken as a real network.
+    pub network_id: Option<String>,
 }
+
+/// The network id of a local devnet. Its addresses change with every reset,
+/// so it is the one network an agent may run on without a known address list.
+const LOCAL_DEVNET_NETWORK_ID: &str = "undeployed";
 
 impl ConnectionConf {
     /// Construct a new `ConnectionConf`. Validators and threshold are not
@@ -44,7 +51,19 @@ impl ConnectionConf {
             toolkit_path,
             delivery_gas: U256::zero(),
             submit_timeout: DEFAULT_SUBMIT_TIMEOUT,
+            network_id: None,
         }
+    }
+
+    /// Set the Midnight network id.
+    pub fn with_network_id(mut self, network_id: Option<String>) -> Self {
+        self.network_id = network_id;
+        self
+    }
+
+    /// Whether this chain is a local devnet.
+    pub fn is_local_devnet(&self) -> bool {
+        self.network_id.as_deref() == Some(LOCAL_DEVNET_NETWORK_ID)
     }
 
     /// Set the reported delivery gas.

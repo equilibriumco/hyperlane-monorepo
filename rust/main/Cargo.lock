@@ -10821,6 +10821,7 @@ dependencies = [
  "hyperlane-core",
  "hyperlane-ethereum",
  "hyperlane-metric",
+ "hyperlane-midnight",
  "hyperlane-operation-verifier",
  "hyperlane-sealevel",
  "hyperlane-test",

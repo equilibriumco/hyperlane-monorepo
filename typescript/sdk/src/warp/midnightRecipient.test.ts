@@ -119,7 +119,7 @@ describe('MidnightHypCollateralAdapter.populateTransferRemoteTx', () => {
   const TOKEN = 'ab'.repeat(32);
   let sandbox: sinon.SinonSandbox;
   let adapter: MidnightHypCollateralAdapter;
-  let built: Array<{ recipient: string }>;
+  let built: Array<{ recipient: string; destinationProtocol: ProtocolType }>;
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
@@ -127,7 +127,10 @@ describe('MidnightHypCollateralAdapter.populateTransferRemoteTx', () => {
     sandbox
       .stub(MultiProviderAdapter.prototype, 'getMidnightProvider')
       .returns({
-        getRemoteTransferTransaction: async (req: { recipient: string }) => {
+        getRemoteTransferTransaction: async (req: {
+          recipient: string;
+          destinationProtocol: ProtocolType;
+        }) => {
           built.push(req);
           return req;
         },
@@ -160,6 +163,7 @@ describe('MidnightHypCollateralAdapter.populateTransferRemoteTx', () => {
   it('Pads an EVM recipient and refuses one the destination cannot mint to', async () => {
     await transfer(test1.domainId!, EVM_ADDRESS);
     expect(built[0].recipient).to.equal(EVM_PADDED.slice(2));
+    expect(built[0].destinationProtocol).to.equal(ProtocolType.Ethereum);
     await expect(
       transfer(test1.domainId!, '0x' + '00'.repeat(32)),
     ).to.be.rejectedWith(/zero address/);
@@ -171,6 +175,7 @@ describe('MidnightHypCollateralAdapter.populateTransferRemoteTx', () => {
   it('Leaves a recipient for a destination it does not know alone', async () => {
     await transfer(424242, FORM_HEX);
     expect(built[0].recipient).to.equal(FORM_HEX.slice(2));
+    expect(built[0].destinationProtocol).to.equal(ProtocolType.Unknown);
   });
 });
 
