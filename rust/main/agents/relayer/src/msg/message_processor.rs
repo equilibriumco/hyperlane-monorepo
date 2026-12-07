@@ -193,6 +193,13 @@ impl MessageProcessor {
                 domain=?self.domain.name(),
                 "MessageProcessor task panicked for domain"
             );
+            // Deliveries to a Midnight destination stop with any one of these tasks,
+            // so its panic goes on to stop the relayer, for its service to start it again.
+            if self.domain.domain_protocol() == HyperlaneDomainProtocol::Midnight {
+                if let Ok(panic) = err.try_into_panic() {
+                    std::panic::resume_unwind(panic);
+                }
+            }
         }
     }
 
