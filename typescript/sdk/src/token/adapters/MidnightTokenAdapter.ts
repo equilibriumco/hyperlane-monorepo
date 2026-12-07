@@ -208,11 +208,14 @@ export class BaseMidnightHypTokenAdapter
         '(set igpTokenAddressOrDenom on the warp route token)',
     );
 
-    // A destination this multi-provider has no metadata for is passed as
-    // unknown, and only the rules of every route apply to its recipient.
-    const destinationProtocol =
-      this.multiProvider.tryGetChainMetadata(params.destination)?.protocol ??
-      ProtocolType.Unknown;
+    const destinationProtocol = this.multiProvider.tryGetChainMetadata(
+      params.destination,
+    )?.protocol;
+    assert(
+      destinationProtocol && destinationProtocol !== ProtocolType.Unknown,
+      `No chain metadata with a known protocol for destination ${params.destination}: ` +
+        'the recipient is checked against the kind of chain the transfer goes to',
+    );
 
     return this.provider.getRemoteTransferTransaction({
       signer: params.fromAccountOwner,

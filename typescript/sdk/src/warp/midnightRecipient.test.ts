@@ -172,10 +172,11 @@ describe('MidnightHypCollateralAdapter.populateTransferRemoteTx', () => {
     );
   });
 
-  it('Leaves a recipient for a destination it does not know alone', async () => {
-    await transfer(424242, FORM_HEX);
-    expect(built[0].recipient).to.equal(FORM_HEX.slice(2));
-    expect(built[0].destinationProtocol).to.equal(ProtocolType.Unknown);
+  it('Refuses a destination it has no chain metadata for', async () => {
+    await expect(transfer(424242, FORM_HEX)).to.be.rejectedWith(
+      /No chain metadata with a known protocol for destination 424242/,
+    );
+    expect(built).to.be.empty;
   });
 });
 

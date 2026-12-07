@@ -153,9 +153,9 @@ the recipient as 32 bytes and refuses an all-zero one on every route. A domain
 number does not say what kind of address the destination takes, so the caller
 names the destination's protocol in `destinationProtocol`, and the builder
 refuses to build without it. Toward an EVM chain it refuses 32 bytes whose
-first 12 are not zero. The token adapter passes the protocol from the chain
-metadata, and `unknown` for a destination it has no metadata for, which gets
-only the rules of every route.
+first 12 are not zero. The builder also refuses `unknown`. The token adapter
+passes the protocol from the chain metadata, and refuses a destination it has
+no metadata for.
 
 ## Transfers out at the same time
 
