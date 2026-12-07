@@ -6,6 +6,11 @@
 import * as Rx from 'rxjs';
 import { WebSocket } from 'ws';
 
+import {
+  type PublicDataProvider,
+  SucceedEntirely,
+  WatchTimeoutError,
+} from '@midnight-ntwrk/midnight-js-types';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import {
   DustWallet,
@@ -263,12 +268,39 @@ async function registrationRecipe(
   }
 }
 
+// The wallet's submit returns once the node calls the registration final,
+// which says nothing of whether the chain applied it.
+async function requireAppliedInFull(
+  txData: Pick<PublicDataProvider, 'watchForTxData'>,
+  txId: string,
+): Promise<void> {
+  const recorded = await txData
+    .watchForTxData(txId, { maxWaitMs: DUST_WAIT_LIMIT_MS })
+    .catch((error: unknown) => {
+      if (!(error instanceof WatchTimeoutError)) throw error;
+      throw new Error(
+        `the indexer has not shown the wallet's DUST registration (transaction ` +
+          `${txId}) after ${DUST_WAIT_LIMIT_MS / 1000}s, so whether the chain ` +
+          `applied it is not known; rerun once the indexer catches up`,
+        { cause: error },
+      );
+    });
+  if (recorded.status !== SucceedEntirely) {
+    throw new Error(
+      `the wallet's DUST registration was recorded on chain as ` +
+        `${recorded.status}, transaction ${txId}: it was not applied in full, ` +
+        `so fee setup stops here`,
+    );
+  }
+}
+
 /**
  * Register the wallet's unregistered NIGHT UTXOs for DUST generation, then wait
  * for enough DUST to pay a fee. Idempotent.
  */
 export async function registerNightForDust(
   ctx: WalletContext,
+  txData: Pick<PublicDataProvider, 'watchForTxData'>,
   log: (message: string) => void,
 ): Promise<void> {
   const state = await waitForSync(ctx);
@@ -280,7 +312,10 @@ export async function registerNightForDust(
   if (unregistered.length > 0) {
     const recipe = await registrationRecipe(ctx, unregistered, log);
     const finalized = await ctx.wallet.finalizeRecipe(recipe);
-    await ctx.wallet.submitTransaction(finalized);
+    await requireAppliedInFull(
+      txData,
+      await ctx.wallet.submitTransaction(finalized),
+    );
     log(
       'registered the wallet NIGHT for DUST; waiting for the wallet to sync it',
     );
