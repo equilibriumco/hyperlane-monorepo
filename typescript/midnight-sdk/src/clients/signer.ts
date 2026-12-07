@@ -29,11 +29,7 @@ import {
   type ContractProviders,
 } from '../deploy/providers.js';
 import { privateStatePassword as privateStateStorePassword } from '../deploy/private-state-password.js';
-import {
-  type SavedWallet,
-  WalletPartError,
-  WalletStateFile,
-} from '../deploy/wallet-state.js';
+import { WalletPartError, WalletStateFile } from '../deploy/wallet-state.js';
 import {
   createWallet,
   deriveUnshieldedKeystore,
@@ -159,8 +155,6 @@ export class MidnightSigner
   private readonly signerAddress: string;
   private walletPromise: Promise<WalletContext> | null = null;
   private walletState?: WalletStateFile;
-  // Set once the wallet has synced: only from then on is its state saved.
-  private syncedWallet?: WalletContext;
   private readonly providersByContract = new Map<
     MidnightContractName,
     Promise<ContractProviders>
@@ -594,7 +588,8 @@ export class MidnightSigner
           );
         }
         await waitForSync(ctx);
-        this.syncedWallet = ctx;
+        // Saved only here, before anything is built or paid: a restored wallet
+        // keeps DUST booked for a send that never landed for hours.
         await state.save(() => savedWallet(ctx));
         await this.ensureFeesReady(ctx);
         return ctx;
@@ -616,26 +611,15 @@ export class MidnightSigner
     return createWallet(seedHex, networkId, endpoints);
   }
 
-  // Every call that uses the wallet runs through this: the wallet's state is
-  // saved after it, and after a failure kept or removed by what failed.
+  // Every call that uses the wallet runs through this, so a failure that puts
+  // the saved state in doubt removes it.
   private async withWalletState<T>(work: () => Promise<T>): Promise<T> {
-    let result: T;
     try {
-      result = await work();
+      return await work();
     } catch (error) {
-      await this.walletState?.settle(error, this.walletReader(), () =>
-        this.indexerAnswers(),
-      );
+      await this.walletState?.settle(error, () => this.indexerAnswers());
       throw error;
     }
-    const read = this.walletReader();
-    if (read) await this.walletState?.save(read);
-    return result;
-  }
-
-  private walletReader(): (() => Promise<SavedWallet>) | undefined {
-    const ctx = this.syncedWallet;
-    return ctx && (() => savedWallet(ctx));
   }
 
   private indexerAnswers(): Promise<boolean> {

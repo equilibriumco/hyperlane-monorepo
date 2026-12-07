@@ -303,26 +303,22 @@ export class WalletStateFile {
 
   /**
    * After a failed command: removes the file when the failure puts the state
-   * this command started from in doubt, and saves the wallet's state otherwise.
+   * this command started from in doubt, and leaves it as it is otherwise.
    * Never throws.
    */
   async settle(
     error: unknown,
-    read: (() => Promise<SavedWallet>) | undefined,
     indexerAnswers: () => Promise<boolean>,
   ): Promise<void> {
-    if (this.dropped) return;
     // A state synced from scratch in this command would only be synced again.
-    if (this.restored) {
-      if (await savedStateInDoubt(error, indexerAnswers)) {
-        this.drop();
-        return;
-      }
-      this.options.log(
-        `kept the saved wallet state in ${this.file}: nothing in the failure points at it`,
-      );
+    if (this.dropped || !this.restored) return;
+    if (await savedStateInDoubt(error, indexerAnswers)) {
+      this.drop();
+      return;
     }
-    if (read) await this.save(read);
+    this.options.log(
+      `kept the saved wallet state in ${this.file}: nothing in the failure points at it`,
+    );
   }
 
   private drop(): void {

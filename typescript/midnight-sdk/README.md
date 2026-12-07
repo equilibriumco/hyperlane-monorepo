@@ -212,10 +212,12 @@ soon takes far longer than the proof and the send, so the signer saves the
 wallet's synced state and the next command syncs only what is new.
 
 The state is saved in `MIDNIGHT_STATE_DIR/wallet-state/<address>.json`, one
-file per wallet and network, readable by your user only. It is saved once the
-wallet has synced, and again after each call unless the call removed it (see
-below). It holds the wallet's public keys, coins, DUST and how far it has
-read, never its seed or secret keys.
+file per wallet and network, readable by your user only. It is saved once,
+right after the wallet has synced and before the command builds or pays for
+anything. That way it never holds DUST booked for a send that may never land,
+which a wallet started from the file would keep booked for hours. It holds the
+wallet's public keys, coins, DUST and how far it has read, never its seed or
+secret keys.
 
 A command starts from the file only when it was saved for the same network
 and indexer, the indexer still has the block it was saved at, and it holds
@@ -236,17 +238,15 @@ chain may help:
 - its sync from the file read nothing further for five minutes, while the
   indexer answered and was not what held the sync back
 
-Every other failure keeps the file: a contract's refusal, a failed proof, an
-unreachable node or indexer, a transaction recorded as failed, too little
-NIGHT or DUST. The command prints which it did. Delete the file to make the
-next command sync from the start of the chain.
+Every other failure keeps the file as it was: a contract's refusal, a failed
+proof, an unreachable node or indexer, a transaction recorded as failed, too
+little NIGHT or DUST. The command prints which it did. Delete the file to make
+the next command sync from the start of the chain.
 
 Two commands can run at the same time with the same wallet. A command saves
-only while the file still holds what it last read or wrote there, so it never
-writes over a newer save by the other one, and once the other one has saved,
-it stops saving. A command that removes the file saves nothing after that, and
-the other one cannot write it back either, so a state a failure put in doubt
-does not return.
+only while the file still holds what it read there, so it never writes over a
+newer save by the other one. Once one of them removes the file, the other
+cannot write it back, so a state a failure put in doubt does not return.
 
 ## Committee and owner keys
 

@@ -295,7 +295,6 @@ describe('WalletStateFile', () => {
         const state = await WalletStateFile.open(options());
         await state.settle(
           new Error(`1010: Invalid Transaction: ${refusal}`),
-          reads(LATER),
           silent,
         );
         expect(fs.existsSync(file())).to.equal(false);
@@ -317,7 +316,7 @@ describe('WalletStateFile', () => {
           cause: new Error('Invalid Transaction: Custom error: 195'),
         }),
       });
-      await state.settle(refused, undefined, silent);
+      await state.settle(refused, silent);
       expect(fs.existsSync(file())).to.equal(false);
     });
 
@@ -326,7 +325,6 @@ describe('WalletStateFile', () => {
       const state = await WalletStateFile.open(options());
       await state.settle(
         new WalletPartError('the wallet could not balance the transaction: x'),
-        reads(LATER),
         answers,
       );
       expect(fs.existsSync(file())).to.equal(false);
@@ -340,19 +338,19 @@ describe('WalletStateFile', () => {
           'WalletPartError: the wallet could not balance the transaction: x',
         ),
       });
-      await state.settle(passedOn, undefined, answers);
+      await state.settle(passedOn, answers);
       expect(fs.existsSync(file())).to.equal(false);
     });
 
     it('keeps a state whose wallet part failed while the indexer did not answer', async () => {
       await savedEarlier();
+      const before = fs.readFileSync(file(), 'utf8');
       const state = await WalletStateFile.open(options());
       await state.settle(
         new WalletPartError('the wallet could not balance the transaction: x'),
-        reads(LATER),
         silent,
       );
-      expect(savedFile().wallet).to.deep.equal(LATER);
+      expect(fs.readFileSync(file(), 'utf8')).to.equal(before);
       expect(logs[1]).to.equal(
         `kept the saved wallet state in ${file()}: nothing in the failure points at it`,
       );
@@ -379,15 +377,16 @@ describe('WalletStateFile', () => {
       ],
     ];
     for (const [what, error] of elsewhere) {
-      it(`keeps the state after ${what}, and saves the wallet's state`, async () => {
+      it(`keeps the state after ${what} as it was`, async () => {
         await savedEarlier();
+        const before = fs.readFileSync(file(), 'utf8');
         let asked = false;
         const state = await WalletStateFile.open(options());
-        await state.settle(error, reads(LATER), async () => {
+        await state.settle(error, async () => {
           asked = true;
           return true;
         });
-        expect(savedFile().wallet).to.deep.equal(LATER);
+        expect(fs.readFileSync(file(), 'utf8')).to.equal(before);
         expect(asked).to.equal(false);
         expect(logs.slice(1)).to.deep.equal([
           `kept the saved wallet state in ${file()}: nothing in the failure points at it`,
@@ -398,8 +397,8 @@ describe('WalletStateFile', () => {
     it('never removes a state synced from scratch in the same command', async () => {
       const state = await WalletStateFile.open(options());
       await state.save(reads(WALLET));
-      await state.settle(new Error('Custom error: 195'), reads(LATER), answers);
-      expect(savedFile().wallet).to.deep.equal(LATER);
+      await state.settle(new Error('Custom error: 195'), answers);
+      expect(savedFile().wallet).to.deep.equal(WALLET);
       expect(logs).to.deep.equal([
         `no saved wallet state in ${file()}, ${FROM_SCRATCH}`,
       ]);
@@ -410,7 +409,7 @@ describe('WalletStateFile', () => {
       const failing = await WalletStateFile.open(options());
       const other = await WalletStateFile.open(options());
       await other.save(reads(LATER));
-      await failing.settle(new Error('Custom error: 195'), undefined, answers);
+      await failing.settle(new Error('Custom error: 195'), answers);
       expect(fs.existsSync(file())).to.equal(false);
       await other.save(reads(LATER));
       expect(fs.existsSync(file())).to.equal(false);
@@ -422,11 +421,7 @@ describe('WalletStateFile', () => {
       const fresh = await WalletStateFile.open(options({ log: () => {} }));
       fresh.notUsed('it holds the keys of another wallet');
       await fresh.save(reads(LATER));
-      await failing.settle(
-        new Error('Custom error: 195'),
-        reads(WALLET),
-        answers,
-      );
+      await failing.settle(new Error('Custom error: 195'), answers);
       expect(savedFile().wallet).to.deep.equal(LATER);
       expect(logs[1]).to.equal(
         `the failure was in the wallet's own part, but ${file()} no longer ` +
@@ -437,8 +432,8 @@ describe('WalletStateFile', () => {
     it('settles a removed state once', async () => {
       await savedEarlier();
       const state = await WalletStateFile.open(options());
-      await state.settle(new Error('Custom error: 195'), undefined, answers);
-      await state.settle(new Error('Custom error: 195'), undefined, answers);
+      await state.settle(new Error('Custom error: 195'), answers);
+      await state.settle(new Error('Custom error: 195'), answers);
       expect(logs).to.have.length(2);
     });
   });
