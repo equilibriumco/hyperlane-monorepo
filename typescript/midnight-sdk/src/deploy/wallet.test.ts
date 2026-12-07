@@ -1,6 +1,14 @@
 import { expect } from 'chai';
 import * as Rx from 'rxjs';
 
+import {
+  FailEntirely,
+  FailFallible,
+  type FinalizedTxRead,
+  type PublicDataProvider,
+  SucceedEntirely,
+  WatchTimeoutError,
+} from '@midnight-ntwrk/midnight-js-types';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { InsufficientDustForFeeError } from '@midnightntwrk/wallet-sdk';
 import type { FacadeState } from '@midnightntwrk/wallet-sdk';
@@ -12,6 +20,9 @@ import {
 } from './wallet.js';
 
 const ONE_NIGHT = 1_000_000n;
+
+// As the wallet returns it and the indexer keys it: 00, then 32 bytes.
+const REGISTRATION_ID = '00' + 'c8'.repeat(32);
 
 function walletState(
   night: bigint,
@@ -68,7 +79,7 @@ function coldWallet(
           () => state.next(walletState(night, dustAfterSync, true)),
           10,
         );
-        return 'tx';
+        return REGISTRATION_ID;
       },
     },
     unshieldedKeystore: {
@@ -77,6 +88,28 @@ function coldWallet(
     },
   } as unknown as WalletContext;
   return { ctx, registrations: () => registrations, dustWaits };
+}
+
+// The status the indexer shows for a transaction, or none within the wait.
+function indexerShowing(status: string | undefined): {
+  txData: Pick<PublicDataProvider, 'watchForTxData'>;
+  watched: { txId: string; maxWaitMs: number | undefined }[];
+} {
+  const watched: { txId: string; maxWaitMs: number | undefined }[] = [];
+  const txData: Pick<PublicDataProvider, 'watchForTxData'> = {
+    watchForTxData: async (txId, options) => {
+      watched.push({ txId, maxWaitMs: options?.maxWaitMs });
+      if (status === undefined) {
+        throw new WatchTimeoutError(
+          'watchForTxData',
+          txId,
+          options?.maxWaitMs ?? 0,
+        );
+      }
+      return { txId, status } as FinalizedTxRead;
+    },
+  };
+  return { txData, watched };
 }
 
 function feeShortfall(
@@ -101,12 +134,14 @@ async function failure(promise: Promise<unknown>): Promise<string> {
 describe('registerNightForDust', () => {
   const needed = minimumDustSpecks();
   const quiet = () => {};
+  const applied = indexerShowing(SucceedEntirely).txData;
 
   for (const whileSyncing of ['no NIGHT', 'old coins'] as const) {
     it(`reads the balances only once the registration is synced, while the wallet shows ${whileSyncing}`, async () => {
       const logs: string[] = [];
       await registerNightForDust(
         coldWallet(1000n * ONE_NIGHT, () => needed, whileSyncing).ctx,
+        applied,
         (message) => logs.push(message),
       );
       expect(logs).to.have.length(1);
@@ -114,12 +149,64 @@ describe('registerNightForDust', () => {
     });
   }
 
+  it('goes on once the chain recorded the registration as applied in full', async () => {
+    const indexer = indexerShowing(SucceedEntirely);
+    const logs: string[] = [];
+    await registerNightForDust(
+      coldWallet(1000n * ONE_NIGHT, () => needed, 'no NIGHT').ctx,
+      indexer.txData,
+      (message) => logs.push(message),
+    );
+    expect(indexer.watched).to.deep.equal([
+      { txId: REGISTRATION_ID, maxWaitMs: 300_000 },
+    ]);
+    expect(logs[0]).to.match(/^registered the wallet NIGHT for DUST/);
+  });
+
+  for (const status of [FailFallible, FailEntirely]) {
+    it(`stops at a registration recorded as ${status}, with the status in the error`, async () => {
+      const logs: string[] = [];
+      const message = await failure(
+        registerNightForDust(
+          coldWallet(1000n * ONE_NIGHT, () => needed, 'no NIGHT').ctx,
+          indexerShowing(status).txData,
+          (line) => logs.push(line),
+        ),
+      );
+      expect(message).to.equal(
+        `the wallet's DUST registration was recorded on chain as ${status}, ` +
+          `transaction ${REGISTRATION_ID}: it was not applied in full, so fee ` +
+          'setup stops here',
+      );
+      expect(logs).to.be.empty;
+    });
+  }
+
+  it('stops when the indexer does not show the registration within the wait', async () => {
+    const message = await failure(
+      registerNightForDust(
+        coldWallet(1000n * ONE_NIGHT, () => needed, 'no NIGHT').ctx,
+        indexerShowing(undefined).txData,
+        quiet,
+      ),
+    );
+    expect(message).to.equal(
+      `the indexer has not shown the wallet's DUST registration (transaction ` +
+        `${REGISTRATION_ID}) after 300s, so whether the chain applied it is ` +
+        'not known; rerun once the indexer catches up',
+    );
+  });
+
   it('sends nothing for a registered wallet with enough DUST', async () => {
     const wallet = coldWallet(1000n * ONE_NIGHT, () => needed, 'no NIGHT');
-    await registerNightForDust(wallet.ctx, quiet);
+    const indexer = indexerShowing(SucceedEntirely);
+    await registerNightForDust(wallet.ctx, indexer.txData, quiet);
     const logs: string[] = [];
-    await registerNightForDust(wallet.ctx, (message) => logs.push(message));
+    await registerNightForDust(wallet.ctx, indexer.txData, (message) =>
+      logs.push(message),
+    );
     expect(wallet.registrations()).to.equal(1);
+    expect(indexer.watched).to.have.length(1);
     expect(logs).to.be.empty;
   });
 
@@ -131,7 +218,9 @@ describe('registerNightForDust', () => {
       feeShortfall({ _tag: 'Reachable', seconds: 50n, at: new Date() }),
     );
     const logs: string[] = [];
-    await registerNightForDust(wallet.ctx, (message) => logs.push(message));
+    await registerNightForDust(wallet.ctx, applied, (message) =>
+      logs.push(message),
+    );
     expect(wallet.dustWaits).to.deep.equal([1_000n]);
     expect(wallet.registrations()).to.equal(2);
     expect(logs[0]).to.equal(
@@ -150,7 +239,9 @@ describe('registerNightForDust', () => {
         'no NIGHT',
         feeShortfall(estimate),
       );
-      const message = await failure(registerNightForDust(wallet.ctx, quiet));
+      const message = await failure(
+        registerNightForDust(wallet.ctx, applied, quiet),
+      );
       expect(message).to.match(/^not enough DUST to register/);
       expect(message.endsWith(` — ${advice}.`)).to.equal(true);
       expect(wallet.dustWaits).to.be.empty;
@@ -166,6 +257,7 @@ describe('registerNightForDust', () => {
         (now) => (now.getTime() >= ready ? needed : needed - 1n),
         'no NIGHT',
       ).ctx,
+      applied,
       (message) => logs.push(message),
     );
     expect(logs.slice(1)).to.deep.equal(['waiting ~1s for DUST to cover fees']);
@@ -176,6 +268,7 @@ describe('registerNightForDust', () => {
     const message = await failure(
       registerNightForDust(
         coldWallet(10n * ONE_NIGHT, () => 0n, 'no NIGHT').ctx,
+        applied,
         quiet,
       ),
     );
@@ -184,7 +277,11 @@ describe('registerNightForDust', () => {
 
   it('asks for more NIGHT when its DUST cap is under the floor', async () => {
     const message = await failure(
-      registerNightForDust(coldWallet(1n, () => 0n, 'no NIGHT').ctx, quiet),
+      registerNightForDust(
+        coldWallet(1n, () => 0n, 'no NIGHT').ctx,
+        applied,
+        quiet,
+      ),
     );
     expect(message).to.match(/ fund it with more NIGHT\.$/);
   });
