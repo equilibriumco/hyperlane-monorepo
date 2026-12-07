@@ -85,6 +85,19 @@ export function deriveUnshieldedKeystore(seedHex: string, networkId: string) {
   return unshieldedKeystoreOf(seedsOf(seedHex), networkId);
 }
 
+/**
+ * The shielded coin public key a contract sees as `ownPublicKey()` for this
+ * wallet, derived the way the shielded wallet starts, without a sync.
+ */
+export function coinPublicKeyFromSeed(seedHex: string): string {
+  const keys = ledger.ZswapSecretKeys.fromSeed(seedsOf(seedHex).shielded);
+  try {
+    return keys.coinPublicKey;
+  } finally {
+    keys.clear();
+  }
+}
+
 export async function createWallet(
   seedHex: string,
   networkId: string,

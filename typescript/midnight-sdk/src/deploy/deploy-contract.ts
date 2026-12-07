@@ -55,9 +55,6 @@ export interface DeployInstanceRequest {
   // a single deploy tx under stock block limits.
   chunked: boolean;
   ownerStore: OwnerStateStore;
-  // The maintenance committee the deploy ends with: the holders' verifying
-  // keys, or null to sample one around the deploy key.
-  committee: ledger.SignatureVerifyingKey[] | null;
   log: (message: string) => void;
 }
 
@@ -164,30 +161,27 @@ export async function deployContractInstance(
 }
 
 // The last transaction of every deploy: the deploy key, a 1-of-1 authority
-// until here, hands maintenance to a committee with a threshold of two. With
-// no committee configured it is the deploy key plus two sampled keys, all
-// saved in owner-state.json as the backupable copy; with a configured
-// committee the keys are the holders' and this host keeps none.
+// until here, hands maintenance to a committee with a threshold of two. It is
+// the deploy key plus two sampled keys, all saved in owner-state.json as the
+// backupable copy, until replace-committee hands it to the holders' keys.
 async function handOverMaintenance(
   req: DeployInstanceRequest,
   address: string,
 ): Promise<MidnightTxReceipt> {
   const { name, providers, log } = req;
-  let committee: ledger.SignatureVerifyingKey[];
-  let held: ledger.SigningKey[] = [];
-  if (req.committee) {
-    committee = req.committee;
-  } else {
-    const deployKey: ledger.SigningKey | null =
-      await providers.privateStateProvider.getSigningKey(address);
-    if (!deployKey) {
-      throw new Error(
-        `no maintenance signing key stored for ${name} at ${address}`,
-      );
-    }
-    held = [deployKey, ledger.sampleSigningKey(), ledger.sampleSigningKey()];
-    committee = held.map((key) => ledger.signatureVerifyingKey(key));
+  const deployKey: ledger.SigningKey | null =
+    await providers.privateStateProvider.getSigningKey(address);
+  if (!deployKey) {
+    throw new Error(
+      `no maintenance signing key stored for ${name} at ${address}`,
+    );
   }
+  const held = [
+    deployKey,
+    ledger.sampleSigningKey(),
+    ledger.sampleSigningKey(),
+  ];
+  const committee = held.map((key) => ledger.signatureVerifyingKey(key));
   req.ownerStore.saveMaintenanceSigningKeys(
     address,
     held.map((key) => JSON.parse(JSON.stringify(key))),
