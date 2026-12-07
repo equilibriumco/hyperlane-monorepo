@@ -208,7 +208,9 @@ async fn is_contract_returns_true_for_monolithic_warp_route() {
 
 #[tokio::test]
 async fn process_request_json_pins_wire_shape() {
-    let stub = StubSubmitter::always_returns(r#"{"txHash":"0x42","blockHeight":1}"#);
+    let stub = StubSubmitter::always_returns(
+        r#"{"txHash":"0x42","status":"SucceedEntirely","blockHeight":1}"#,
+    );
     let mailbox = build_mailbox(&stub);
 
     mailbox
@@ -274,7 +276,9 @@ async fn delivered_request_json_pins_wire_shape() {
 
 #[tokio::test]
 async fn process_returns_tx_outcome_on_success() {
-    let stub = StubSubmitter::always_returns(r#"{"txHash":"0xdeadbeef","blockHeight":12345}"#);
+    let stub = StubSubmitter::always_returns(
+        r#"{"txHash":"0xdeadbeef","status":"SucceedEntirely","blockHeight":12345}"#,
+    );
     let mailbox = build_mailbox(&stub);
 
     let outcome = mailbox
@@ -285,6 +289,50 @@ async fn process_returns_tx_outcome_on_success() {
     let raw = outcome.transaction_id.as_bytes();
     assert_eq!(&raw[60..], &[0xde, 0xad, 0xbe, 0xef]);
     assert!(raw[..60].iter().all(|b| *b == 0));
+}
+
+// A hash is not enough: the chain can record a transaction as failed, or as
+// applied in part, and an older sidecar says nothing about it.
+#[tokio::test]
+async fn a_hash_without_a_full_success_is_not_an_outcome() {
+    let replies = [
+        (
+            r#"{"txHash":"0xdeadbeef","status":"FailFallible"}"#,
+            "recorded it as FailFallible",
+        ),
+        (
+            r#"{"txHash":"0xdeadbeef","status":"FailEntirely"}"#,
+            "recorded it as FailEntirely",
+        ),
+        (r#"{"txHash":"0xdeadbeef"}"#, "missing `status`"),
+    ];
+    for (reply, expected) in replies {
+        let stub = StubSubmitter::always_returns(reply);
+        let err = build_mailbox(&stub)
+            .process(&sample_message(), &sample_metadata(), None)
+            .await
+            .unwrap_err();
+        assert!(format!("{err}").contains(expected), "{reply}: {err}");
+
+        let stub = StubSubmitter::always_returns(reply);
+        let err = validator_announce_with_conf(&test_conf(Some(stub.binary_path().to_owned())))
+            .announce(sample_announcement())
+            .await
+            .unwrap_err();
+        assert!(format!("{err}").contains(expected), "{reply}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn announce_returns_tx_outcome_on_success() {
+    let stub =
+        StubSubmitter::always_returns(r#"{"txHash":"0xdeadbeef","status":"SucceedEntirely"}"#);
+    let outcome = validator_announce_with_conf(&test_conf(Some(stub.binary_path().to_owned())))
+        .announce(sample_announcement())
+        .await
+        .unwrap();
+    assert!(outcome.executed);
+    assert_eq!(stub.captured_request()["op"], "announce");
 }
 
 #[tokio::test]

@@ -55,6 +55,16 @@ pub enum HyperlaneMidnightError {
         message: String,
     },
 
+    /// The submitter answered with a transaction the chain did not apply in
+    /// full.
+    #[error("transaction {tx_hash} landed but was not applied in full: the chain recorded it as {status}")]
+    NotAppliedInFull {
+        /// Hash of the transaction, as the submitter gave it.
+        tx_hash: String,
+        /// The recorded status.
+        status: String,
+    },
+
     /// Indexer GraphQL error.
     #[error("indexer GraphQL error: {0}")]
     IndexerGraphql(String),
