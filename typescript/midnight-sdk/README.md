@@ -217,6 +217,50 @@ They act on the chain's `mailbox` from the registry, or on `--address`. The
 writes are owner calls, so they need the owner's key and its
 `MIDNIGHT_STATE_DIR`.
 
+## Wallet state between commands
+
+Every command that signs for Midnight first syncs the signer's wallet, then
+proves and sends. A sync from the start of the chain grows with the chain and
+soon takes far longer than the proof and the send, so the signer saves the
+wallet's synced state and the next command syncs only what is new.
+
+The state is saved in `MIDNIGHT_STATE_DIR/wallet-state/<address>.json`, one
+file per wallet and network, readable by your user only. It is saved once,
+right after the wallet has synced and before the command builds or pays for
+anything. That way it never holds DUST booked for a send that may never land,
+which a wallet started from the file would keep booked for hours. It holds the
+wallet's public keys, coins, DUST and how far it has read, never its seed or
+secret keys.
+
+A command starts from the file only when it was saved for the same network
+and indexer, the indexer still has the block it was saved at, and it holds
+the keys of the wallet the command signs with. Otherwise the command prints
+why in one line and syncs from the start of the chain, as it would without
+the file. Either way the wallet syncs to the newest block before the command
+goes on.
+
+When a command that started from the file fails, the file is removed if the
+failure was in the wallet's own part, where a sync from the start of the
+chain may help:
+
+- the node refused the wallet's coins or DUST (`Custom error: 170`, `195` or
+  `196`)
+- the wallet could not balance the transaction, could not register its NIGHT
+  for DUST, or did not sync its registration within five minutes, while the
+  indexer answered
+- its sync from the file read nothing further for five minutes, while the
+  indexer answered and was not what held the sync back
+
+Every other failure keeps the file as it was: a contract's refusal, a failed
+proof, an unreachable node or indexer, a transaction recorded as failed, too
+little NIGHT or DUST. The command prints which it did. Delete the file to make
+the next command sync from the start of the chain.
+
+Two commands can run at the same time with the same wallet. A command saves
+only while the file still holds what it read there, so it never writes over a
+newer save by the other one. Once one of them removes the file, the other
+cannot write it back, so a state a failure put in doubt does not return.
+
 ## Committee and owner keys
 
 Every deploy leaves two kinds of keys on its host: the three maintenance
@@ -385,7 +429,9 @@ on disk.
   and the maintenance committee keys this host holds. Losing it forfeits
   contract ownership and the ability to update circuits, so back it up after a
   deploy. Its `owner-state.json` is written readable by your user only, and a
-  deploy will not start while it is readable by others.
+  deploy will not start while it is readable by others. Its `wallet-state/`
+  folder only saves time: without it the next command syncs the wallet from
+  the start of the chain.
 - **MIDNIGHT_STATE_PASSWORD=\<password>**: encrypts that state, and is required
   off a local devnet. It must pass Midnight.js's rules (at least 16 characters
   with three of upper case, lower case, digits and symbols, and no run like

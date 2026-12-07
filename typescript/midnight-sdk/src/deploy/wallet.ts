@@ -15,6 +15,7 @@ import * as ledger from '@midnightntwrk/ledger-v9';
 import {
   DustWallet,
   InMemoryTransactionHistoryStorage,
+  IndexerLiveness,
   PublicKey,
   ShieldedWallet,
   UnshieldedWallet,
@@ -28,6 +29,8 @@ import {
 import type { FacadeState, UnshieldedAddress } from '@midnightntwrk/wallet-sdk';
 
 import { sleep } from '@hyperlane-xyz/utils';
+
+import { type SavedWallet, WalletPartError } from './wallet-state.js';
 
 // The wallet SDK drives indexer subscriptions off a global WebSocket, which
 // Node does not have.
@@ -85,12 +88,8 @@ export function deriveUnshieldedKeystore(seedHex: string, networkId: string) {
   return unshieldedKeystoreOf(seedsOf(seedHex), networkId);
 }
 
-/**
- * The shielded coin public key a contract sees as `ownPublicKey()` for this
- * wallet, derived the way the shielded wallet starts, without a sync.
- */
-export function coinPublicKeyFromSeed(seedHex: string): string {
-  const keys = ledger.ZswapSecretKeys.fromSeed(seedsOf(seedHex).shielded);
+function coinPublicKeyOf(seeds: WalletSeeds): string {
+  const keys = ledger.ZswapSecretKeys.fromSeed(seeds.shielded);
   try {
     return keys.coinPublicKey;
   } finally {
@@ -98,46 +97,138 @@ export function coinPublicKeyFromSeed(seedHex: string): string {
   }
 }
 
+/**
+ * The shielded coin public key a contract sees as `ownPublicKey()` for this
+ * wallet, derived the way the shielded wallet starts, without a sync.
+ */
+export function coinPublicKeyFromSeed(seedHex: string): string {
+  return coinPublicKeyOf(seedsOf(seedHex));
+}
+
+/** The public keys a restored wallet's three parts were synced for. */
+export interface RestoredKeys {
+  shielded: { coinPublicKey: { toHexString(): string } };
+  unshielded: { address: { hexString: string } };
+  dust: { publicKey: bigint };
+}
+
+/** Whether a saved state was synced for this seed's keys. */
+export function holdsSeedKeys(
+  seedHex: string,
+  networkId: string,
+  restored: RestoredKeys,
+): boolean {
+  const seeds = seedsOf(seedHex);
+  const dustKey = ledger.DustSecretKey.fromSeed(seeds.dust);
+  try {
+    return (
+      restored.shielded.coinPublicKey.toHexString() ===
+        coinPublicKeyOf(seeds) &&
+      restored.unshielded.address.hexString ===
+        unshieldedKeystoreOf(seeds, networkId).getAddress() &&
+      restored.dust.publicKey === dustKey.publicKey
+    );
+  } finally {
+    dustKey.clear();
+  }
+}
+
+/**
+ * Starts the wallet from `saved` when given, so its sync goes on from there,
+ * or from the start of the chain otherwise.
+ */
 export async function createWallet(
   seedHex: string,
   networkId: string,
   endpoints: WalletEndpoints,
+  saved?: SavedWallet,
 ) {
   const seeds = seedsOf(seedHex);
   const unshieldedKeystore = unshieldedKeystoreOf(seeds, networkId);
 
-  const wallet = await WalletFacade.init({
-    configuration: {
-      networkId,
-      indexerClientConnection: {
-        indexerHttpUrl: endpoints.indexer,
-        indexerWsUrl: endpoints.indexerWs,
-      },
-      provingServerUrl: new URL(endpoints.proofServer),
-      relayURL: new URL(endpoints.node.replace(/^http/, 'ws')),
-      // One store for the facade and the unshielded sub-wallet: post-submit
-      // bookkeeping throws when they do not share it.
-      txHistoryStorage: new InMemoryTransactionHistoryStorage(
-        WalletEntrySchema,
-        mergeWalletEntries,
-      ),
-      // Fee headroom, which tx generation hits on a fresh wallet.
-      costParameters: {
-        additionalFeeOverhead: DUST_FEE_OVERHEAD_SPECKS,
-        feeBlocksMargin: 5,
-      },
+  const configuration = {
+    networkId,
+    indexerClientConnection: {
+      indexerHttpUrl: endpoints.indexer,
+      indexerWsUrl: endpoints.indexerWs,
     },
-    shielded: (config) => ShieldedWallet(config).startWithSeed(seeds.shielded),
+    provingServerUrl: new URL(endpoints.proofServer),
+    relayURL: new URL(endpoints.node.replace(/^http/, 'ws')),
+    // One store for the facade and the unshielded sub-wallet: post-submit
+    // bookkeeping throws when they do not share it.
+    txHistoryStorage: new InMemoryTransactionHistoryStorage(
+      WalletEntrySchema,
+      mergeWalletEntries,
+    ),
+    // Fee headroom, which tx generation hits on a fresh wallet.
+    costParameters: {
+      additionalFeeOverhead: DUST_FEE_OVERHEAD_SPECKS,
+      feeBlocksMargin: 5,
+    },
+  };
+
+  // Restored and checked before the facade is built: a facade whose setup
+  // fails leaves an indexer connection retrying.
+  const resolved = WalletFacade.resolveConfiguration(configuration);
+  const restored = saved && {
+    shielded: ShieldedWallet(resolved).restore(saved.shielded),
+    unshielded: UnshieldedWallet(resolved).restore(saved.unshielded),
+    dust: DustWallet(resolved).restore(saved.dust),
+  };
+  if (restored) {
+    const [shielded, unshielded, dust] = await Promise.all([
+      Rx.firstValueFrom(restored.shielded.state),
+      Rx.firstValueFrom(restored.unshielded.state),
+      Rx.firstValueFrom(restored.dust.state),
+    ]);
+    if (!holdsSeedKeys(seedHex, networkId, { shielded, unshielded, dust })) {
+      throw new Error('it holds the keys of another wallet');
+    }
+  }
+
+  const wallet = await WalletFacade.init({
+    configuration,
+    shielded: (config) =>
+      restored?.shielded ??
+      ShieldedWallet(config).startWithSeed(seeds.shielded),
     unshielded: (config) =>
+      restored?.unshielded ??
       UnshieldedWallet(config).startWithPublicKey(
         PublicKey.fromKeyStore(unshieldedKeystore),
       ),
-    dust: (config) => DustWallet(config).startWithSeed(seeds.dust),
+    dust: (config) =>
+      restored?.dust ?? DustWallet(config).startWithSeed(seeds.dust),
   });
 
-  await wallet.start(seeds);
+  try {
+    await wallet.start(seeds);
+  } catch (error) {
+    await wallet.stop();
+    throw error;
+  }
 
   return { wallet, unshieldedKeystore };
+}
+
+/** The wallet's three parts as the SDK serializes them, for the next start. */
+export async function savedWallet(ctx: WalletContext): Promise<SavedWallet> {
+  return {
+    shielded: await ctx.wallet.shielded.serializeState(),
+    unshielded: await ctx.wallet.unshielded.serializeState(),
+    dust: await ctx.wallet.dust.serializeState(),
+  };
+}
+
+/**
+ * What to throw for a failure of the wallet's own part: marked as one, unless
+ * its coins or DUST fall short, which a fresh sync would only show again.
+ */
+export function walletPartFailure(what: string, error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (isInsufficientDustForFeeError(error) || /insufficient/i.test(message)) {
+    return error;
+  }
+  return new WalletPartError(`${what}: ${message}`, { cause: error });
 }
 
 export async function closeWallet(ctx: WalletContext): Promise<void> {
@@ -148,6 +239,53 @@ export async function waitForSync(ctx: WalletContext): Promise<FacadeState> {
   return await Rx.firstValueFrom(
     ctx.wallet.state().pipe(Rx.filter((s) => s.isSynced)),
   );
+}
+
+/**
+ * Waits for the wallet to sync. False once none of its three parts has read
+ * further for `quietMs` while the indexer answers and the wallet does not
+ * report it behind; it waits on otherwise, as a sync from scratch does.
+ */
+export async function syncsWhileMoving(
+  ctx: WalletContext,
+  quietMs: number,
+  indexerAnswers: () => Promise<boolean>,
+): Promise<boolean> {
+  // Only a new furthest point counts, so reading the same again is not moving.
+  const furthest = [-1n, -1n, -1n];
+  let indexerHolds = false;
+  const synced = ctx.wallet.state().pipe(
+    Rx.filter((s) => {
+      indexerHolds = IndexerLiveness.blocksSyncCompletion(
+        s.unshielded.progress.indexerLiveness,
+      );
+      let moved = false;
+      [
+        s.shielded.progress.appliedIndex,
+        s.dust.progress.appliedIndex,
+        s.unshielded.progress.appliedId,
+      ].forEach((read, part) => {
+        if (read > furthest[part]) {
+          furthest[part] = read;
+          moved = true;
+        }
+      });
+      return moved || s.isSynced;
+    }),
+    // The wallet reports its state while it stands still too, so only a step
+    // forward restarts the clock.
+    Rx.timeout({ each: quietMs }),
+    Rx.filter((s) => s.isSynced),
+  );
+  for (;;) {
+    try {
+      await Rx.firstValueFrom(synced);
+      return true;
+    } catch (error) {
+      if (!(error instanceof Rx.TimeoutError)) throw error;
+    }
+    if (!indexerHolds && (await indexerAnswers())) return false;
+  }
 }
 
 export async function syncedCoinPublicKeyHex(
@@ -213,6 +351,8 @@ export async function waitForDustForFees(
 
 // Registering spends the NIGHT and creates it again, so until the wallet syncs
 // the block that holds the registration it may show no NIGHT or the old coins.
+// The indexer has shown that block by now, so a wallet that does not sync it
+// in time is stuck in its own part.
 async function waitForRegistration(ctx: WalletContext): Promise<void> {
   await Rx.firstValueFrom(
     ctx.wallet.state().pipe(
@@ -229,7 +369,7 @@ async function waitForRegistration(ctx: WalletContext): Promise<void> {
         with: () =>
           Rx.throwError(
             () =>
-              new Error(
+              new WalletPartError(
                 `wallet has not synced its DUST registration after ` +
                   `${DUST_WAIT_LIMIT_MS / 1000}s; rerun once the indexer catches up`,
               ),
@@ -247,11 +387,18 @@ async function registrationRecipe(
   log: (message: string) => void,
 ) {
   const register = () =>
-    ctx.wallet.registerNightUtxosForDustGeneration(
-      unregistered,
-      ctx.unshieldedKeystore.getPublicKey(),
-      (payload) => ctx.unshieldedKeystore.signDataAsync(payload),
-    );
+    ctx.wallet
+      .registerNightUtxosForDustGeneration(
+        unregistered,
+        ctx.unshieldedKeystore.getPublicKey(),
+        (payload) => ctx.unshieldedKeystore.signDataAsync(payload),
+      )
+      .catch((error: unknown) => {
+        throw walletPartFailure(
+          'the wallet could not register its NIGHT for DUST',
+          error,
+        );
+      });
   try {
     return await register();
   } catch (error) {

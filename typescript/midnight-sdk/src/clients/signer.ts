@@ -1,3 +1,5 @@
+import * as path from 'node:path';
+
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import { findDeployedContract } from '@midnight-ntwrk/midnight-js-contracts';
 import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
@@ -27,13 +29,16 @@ import {
   type ContractProviders,
 } from '../deploy/providers.js';
 import { privateStatePassword as privateStateStorePassword } from '../deploy/private-state-password.js';
+import { WalletPartError, WalletStateFile } from '../deploy/wallet-state.js';
 import {
   createWallet,
   deriveUnshieldedKeystore,
   getUnshieldedAddress,
   minimumDustSpecks,
   registerNightForDust,
+  savedWallet,
   syncedCoinPublicKeyHex,
+  syncsWhileMoving,
   waitForSync,
   type WalletContext,
   type WalletEndpoints,
@@ -78,10 +83,39 @@ const STALE_STATE_SENDS = 4;
 const STALE_STATE_SETTLE_MS = 180_000;
 const STALE_STATE_POLL_MS = 3000;
 
+// A sync from a saved state that reads nothing further for this long, while
+// the indexer answers, puts that state in doubt.
+const RESTORED_SYNC_QUIET_MS = 5 * 60_000;
+
 // The part of a landed circuit call this signer reads.
 type LandedCall = {
   public: { txId: unknown; blockHeight?: unknown };
   private?: { result?: unknown };
+};
+
+type GasPaymentRequest = {
+  igpAddress: string;
+  messageId: string;
+  destinationDomainId: number;
+  gasLimit: string | bigint;
+  amount: string | bigint;
+};
+
+type ContractDeployment = {
+  name: MidnightContractName;
+  chunked?: boolean;
+  buildArgs: (ctx: {
+    ownerId: Uint8Array;
+    instanceSalt: Uint8Array;
+    deployerUnshielded: Uint8Array;
+  }) => unknown[];
+  log?: (message: string) => void;
+};
+
+type DeployedMidnightContract = {
+  address: string;
+  ownerId: Uint8Array;
+  receipts: MidnightTxReceipt[];
 };
 
 function errorText(err: unknown): string {
@@ -120,6 +154,7 @@ export class MidnightSigner
   readonly ownerStore: OwnerStateStore;
   private readonly signerAddress: string;
   private walletPromise: Promise<WalletContext> | null = null;
+  private walletState?: WalletStateFile;
   private readonly providersByContract = new Map<
     MidnightContractName,
     Promise<ContractProviders>
@@ -200,7 +235,13 @@ export class MidnightSigner
     return toPrintable(transaction) as object;
   }
 
-  async sendAndConfirmTransaction(
+  sendAndConfirmTransaction(
+    transaction: MidnightTransaction,
+  ): Promise<MidnightTxReceipt> {
+    return this.withWalletState(() => this.sendAndConfirm(transaction));
+  }
+
+  private async sendAndConfirm(
     transaction: MidnightTransaction,
   ): Promise<MidnightTxReceipt> {
     const deployed = await this.joinContract(
@@ -249,7 +290,7 @@ export class MidnightSigner
       const gas = transaction.payForGas;
       const outcome = await payForGasWithLandingCheck({
         pay: () =>
-          this.payForGas({
+          this.payGas({
             igpAddress: gas.igpAddress,
             messageId: receipt.messageId!,
             destinationDomainId: gas.destinationDomainId,
@@ -329,13 +370,11 @@ export class MidnightSigner
   // Permissionless gas payment for a message that is already dispatched: the
   // rescue path when the follow-up failed, and the top-up path for a relayer
   // policy that wants more than was first paid.
-  async payForGas(req: {
-    igpAddress: string;
-    messageId: string;
-    destinationDomainId: number;
-    gasLimit: string | bigint;
-    amount: string | bigint;
-  }): Promise<MidnightTxReceipt> {
+  payForGas(req: GasPaymentRequest): Promise<MidnightTxReceipt> {
+    return this.withWalletState(() => this.payGas(req));
+  }
+
+  private async payGas(req: GasPaymentRequest): Promise<MidnightTxReceipt> {
     const messageId = hexToBytes(req.messageId);
     if (messageId.length !== 32) {
       throw new Error(`messageId must be 32 bytes, got ${req.messageId}`);
@@ -447,9 +486,10 @@ export class MidnightSigner
   // its own address. Contract addresses fall through to the read path.
   override async getBalance(req: ReqGetBalance): Promise<bigint> {
     if (req.address === this.signerAddress) {
-      const ctx = await this.walletContext();
-      const state = await waitForSync(ctx);
-      return state.unshielded.balances[nativeToken().raw] ?? 0n;
+      return this.withWalletState(async () => {
+        const state = await waitForSync(await this.walletContext());
+        return state.unshielded.balances[nativeToken().raw] ?? 0n;
+      });
     }
     return super.getBalance(req);
   }
@@ -462,33 +502,29 @@ export class MidnightSigner
         'DUST balance is only readable for the signer wallet address',
       );
     }
-    const ctx = await this.walletContext();
-    const state = await waitForSync(ctx);
-    return {
-      balance: state.dust.balance(new Date()),
-      symbol: 'DUST',
-      decimals: 15,
-    };
+    return this.withWalletState(async () => {
+      const state = await waitForSync(await this.walletContext());
+      return {
+        balance: state.dust.balance(new Date()),
+        symbol: 'DUST',
+        decimals: 15,
+      };
+    });
   }
 
   /**
    * The ZOwnablePK owner id comes from the wallet's shielded coinPublicKey
    * plus the per-contract secretNonce, persisted or generated.
    */
-  async deployMidnightContract(options: {
-    name: MidnightContractName;
-    chunked?: boolean;
-    buildArgs: (ctx: {
-      ownerId: Uint8Array;
-      instanceSalt: Uint8Array;
-      deployerUnshielded: Uint8Array;
-    }) => unknown[];
-    log?: (message: string) => void;
-  }): Promise<{
-    address: string;
-    ownerId: Uint8Array;
-    receipts: MidnightTxReceipt[];
-  }> {
+  deployMidnightContract(
+    options: ContractDeployment,
+  ): Promise<DeployedMidnightContract> {
+    return this.withWalletState(() => this.deployContract(options));
+  }
+
+  private async deployContract(
+    options: ContractDeployment,
+  ): Promise<DeployedMidnightContract> {
     const log = options.log ?? defaultLog;
     this.ownerStore.assertPrivate();
     const wallet = await this.walletContext();
@@ -530,16 +566,67 @@ export class MidnightSigner
   private walletContext(): Promise<WalletContext> {
     if (!this.walletPromise) {
       this.walletPromise = (async () => {
-        const ctx = await createWallet(
-          this.options.seedHex,
-          this.options.networkId,
-          this.options.endpoints,
-        );
+        const state = await WalletStateFile.open({
+          dir: path.join(this.options.stateDir, 'wallet-state'),
+          address: this.signerAddress,
+          networkId: this.options.networkId,
+          indexer: this.options.endpoints.indexer,
+          block: (height) => this.indexer.block(height),
+          log: defaultLog,
+        });
+        this.walletState = state;
+        const ctx = await this.startWallet(state);
+        if (
+          state.restored &&
+          !(await syncsWhileMoving(ctx, RESTORED_SYNC_QUIET_MS, () =>
+            this.indexerAnswers(),
+          ))
+        ) {
+          throw new WalletPartError(
+            `the wallet's sync from its saved state read nothing further for ` +
+              `${RESTORED_SYNC_QUIET_MS / 1000}s while the indexer answered`,
+          );
+        }
+        await waitForSync(ctx);
+        // Saved only here, before anything is built or paid: a restored wallet
+        // keeps DUST booked for a send that never landed for hours.
+        await state.save(() => savedWallet(ctx));
         await this.ensureFeesReady(ctx);
         return ctx;
       })();
     }
     return this.walletPromise;
+  }
+
+  private async startWallet(state: WalletStateFile): Promise<WalletContext> {
+    const { seedHex, networkId, endpoints } = this.options;
+    const saved = state.saved;
+    if (saved) {
+      try {
+        return await createWallet(seedHex, networkId, endpoints, saved);
+      } catch (error) {
+        state.notUsed(errorText(error));
+      }
+    }
+    return createWallet(seedHex, networkId, endpoints);
+  }
+
+  // Every call that uses the wallet runs through this, so a failure that puts
+  // the saved state in doubt removes it.
+  private async withWalletState<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      await this.walletState?.settle(error, () => this.indexerAnswers());
+      throw error;
+    }
+  }
+
+  private indexerAnswers(): Promise<boolean> {
+    return this.indexer.block().then(
+      () => true,
+      () => false,
+    );
   }
 
   // Registers any unregistered NIGHT UTXOs and waits for enough DUST to cover
@@ -629,17 +716,19 @@ export class MidnightSigner
   }
 
   // The committee signed the update; this wallet only pays its fee.
-  async submitMaintenanceUpdate(
+  submitMaintenanceUpdate(
     contract: MidnightContractName,
     contractAddress: string,
     signed: MaintenanceUpdate,
   ): Promise<MidnightTxReceipt> {
-    const finalized = await submitMaintenanceUpdate(
-      await this.providersFor(contract),
-      contractAddress,
-      signed,
-    );
-    return { txId: finalized.txId, blockHeight: finalized.blockHeight };
+    return this.withWalletState(async () => {
+      const finalized = await submitMaintenanceUpdate(
+        await this.providersFor(contract),
+        contractAddress,
+        signed,
+      );
+      return { txId: finalized.txId, blockHeight: finalized.blockHeight };
+    });
   }
 
   transferOwnership(
@@ -661,11 +750,15 @@ export class MidnightSigner
   ): Promise<{ coinPublicKey: Uint8Array; secretNonce: Uint8Array } | null> {
     const secretNonce = this.ownerStore.getSecretNonce(contract);
     if (!secretNonce) return null;
-    const wallet = await this.walletContext();
-    return {
-      coinPublicKey: decodeCoinPublicKey(await syncedCoinPublicKeyHex(wallet)),
-      secretNonce,
-    };
+    return this.withWalletState(async () => {
+      const wallet = await this.walletContext();
+      return {
+        coinPublicKey: decodeCoinPublicKey(
+          await syncedCoinPublicKeyHex(wallet),
+        ),
+        secretNonce,
+      };
+    });
   }
 }
 
