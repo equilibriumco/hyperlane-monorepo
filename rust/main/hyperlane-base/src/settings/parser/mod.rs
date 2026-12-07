@@ -923,6 +923,26 @@ mod midnight_tests {
     }
 
     #[test]
+    fn takes_only_the_undeployed_network_id_as_a_local_devnet() {
+        let connection = |val: &Value| {
+            let ChainConnectionConf::Midnight(connection) = parse(val).unwrap().connection else {
+                panic!("not a Midnight connection");
+            };
+            connection
+        };
+        let mut val = chain();
+        assert_eq!(connection(&val).network_id, None);
+        assert!(!connection(&val).is_local_devnet());
+
+        val["midnightNetworkId"] = json!("preview");
+        assert_eq!(connection(&val).network_id.as_deref(), Some("preview"));
+        assert!(!connection(&val).is_local_devnet());
+
+        val["midnightNetworkId"] = json!("undeployed");
+        assert!(connection(&val).is_local_devnet());
+    }
+
+    #[test]
     fn refuses_missing_or_wrong_decimals() {
         let mut val = chain();
         val["nativeToken"]
@@ -980,6 +1000,19 @@ mod midnight_tests {
         val.as_object_mut().unwrap().remove("gatewayUrls");
         val["indexerGraphqlUrl"] = json!("http://127.0.0.1:8088/api/v3/graphql");
         assert!(parse_err(&val).contains("chains.midnight.gatewayUrls"));
+    }
+
+    // The first `rpcUrls` entry is the node the indexer is checked against.
+    #[test]
+    fn refuses_a_config_without_a_node_in_rpc_urls() {
+        let mut val = chain();
+        val.as_object_mut().unwrap().remove("rpcUrls");
+        assert!(parse_err(&val).contains("chains.midnight.rpcUrls"));
+
+        let mut val = chain();
+        val["rpcUrls"] = json!([]);
+        let err = parse_err(&val);
+        assert!(err.contains("Missing base rpcUrls definitions"), "{err}");
     }
 
     #[test]

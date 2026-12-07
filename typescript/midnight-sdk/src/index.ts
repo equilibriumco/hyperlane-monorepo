@@ -1,6 +1,9 @@
 export { MidnightIndexerClient } from './clients/indexer.js';
 export { MidnightProtocolProvider } from './clients/protocol.js';
-export { MidnightProvider } from './clients/provider.js';
+export {
+  MidnightProvider,
+  type ReqMidnightRemoteTransfer,
+} from './clients/provider.js';
 export { MidnightReadClient } from './clients/read-client.js';
 export { MidnightSigner, requireMidnightSigner } from './clients/signer.js';
 export {

@@ -27,6 +27,8 @@ use crate::{
 };
 
 pub mod matching_list;
+#[cfg(feature = "midnight")]
+mod midnight;
 
 /// Settings for `Relayer`
 #[derive(Debug, AsRef, AsMut, Deref, DerefMut)]
