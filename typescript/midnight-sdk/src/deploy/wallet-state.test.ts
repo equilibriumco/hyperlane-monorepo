@@ -232,6 +232,17 @@ describe('WalletStateFile', () => {
       });
     });
 
+    it('saves the indexer without its token, and the next command starts from it', async () => {
+      const indexer = `${INDEXER}?project_id=preprodSecret1`;
+      const state = await WalletStateFile.open(options({ indexer }));
+      await state.save(reads(WALLET));
+      const text = fs.readFileSync(file(), 'utf8');
+      expect(text).not.to.contain('preprodSecret1');
+      expect(JSON.parse(text).indexer).to.equal(`${INDEXER}?***`);
+      const next = await WalletStateFile.open(options({ indexer }));
+      expect(next.saved).to.deep.equal(WALLET);
+    });
+
     it('keeps the last save whole when a save fails', async () => {
       await savedEarlier();
       const before = fs.readFileSync(file(), 'utf8');
