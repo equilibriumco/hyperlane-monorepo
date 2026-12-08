@@ -9,7 +9,11 @@ import {
   coreConfigToArtifact,
   coreResultToDeployedAddresses,
 } from '@hyperlane-xyz/provider-sdk';
-import { type ChainAddresses } from '@hyperlane-xyz/registry';
+import {
+  type ChainAddresses,
+  type IRegistry,
+  MergedRegistry,
+} from '@hyperlane-xyz/registry';
 import {
   type ChainName,
   ContractVerifier,
@@ -153,25 +157,42 @@ export async function runCoreDeploy(params: DeployParams) {
     chainName: chain,
     addresses: deployedAddresses,
   });
-  if (midnightStartBlock !== undefined) {
-    const metadata = await registry.getChainMetadata(chain);
-    if (metadata) {
-      await registry.updateChain({
-        chainName: chain,
-        metadata: {
-          ...metadata,
-          index: { ...metadata.index, from: midnightStartBlock },
-        },
-      });
-      log(
-        `Agents index ${chain} from block ${midnightStartBlock} (index.from)`,
-      );
-    }
+  if (
+    midnightStartBlock !== undefined &&
+    (await recordIndexFrom(registry, chain, midnightStartBlock))
+  ) {
+    log(`Agents index ${chain} from block ${midnightStartBlock} (index.from)`);
   }
 
   logGreen('✅ Core contract deployments complete:\n');
   log(indentYamlOrJson(yamlStringify(deployedAddresses, null, 2), 4));
   if (protocol === ProtocolType.Midnight) log(KNOWN_ADDRESSES_DEPLOY_NOTE);
+}
+
+/**
+ * Writes `index.from` into each registry's own copy of the chain's metadata.
+ * The merged copy would carry one registry's fields, such as endpoint URLs
+ * with a token in them, into every other registry.
+ */
+export async function recordIndexFrom(
+  registry: IRegistry,
+  chain: ChainName,
+  from: number,
+): Promise<boolean> {
+  const registries =
+    registry instanceof MergedRegistry ? registry.registries : [registry];
+  let recorded = false;
+  for (const own of registries) {
+    if (own.unimplementedMethods?.has('updateChain')) continue;
+    const metadata = await own.getChainMetadata(chain);
+    if (!metadata) continue;
+    await own.updateChain({
+      chainName: chain,
+      metadata: { ...metadata, index: { ...metadata.index, from } },
+    });
+    recorded = true;
+  }
+  return recorded;
 }
 
 export async function runCoreApply(params: ApplyParams) {
