@@ -779,7 +779,7 @@ mod tests {
         let https = url::Url::parse("https://indexer.example/graphql").unwrap();
         assert_eq!(derive_ws_url(&https), "wss://indexer.example/graphql/ws");
 
-        // Blockfrost takes its project token in the query.
+        // An endpoint can take a token in its query.
         let token = url::Url::parse("https://indexer.example/api/v0?project_id=abc").unwrap();
         assert_eq!(
             derive_ws_url(&token),

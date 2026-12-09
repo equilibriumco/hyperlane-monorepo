@@ -196,7 +196,7 @@ export class MidnightSigner
     if (!networkId) {
       throw new Error(
         `chain metadata for ${metadata.name} has no midnightNetworkId — ` +
-          `set it to the Midnight network id (e.g. 'preview', or 'undeployed' for a local devnet)`,
+          `set it to the Midnight network id (e.g. 'preprod', or 'undeployed' for a local devnet)`,
       );
     }
 

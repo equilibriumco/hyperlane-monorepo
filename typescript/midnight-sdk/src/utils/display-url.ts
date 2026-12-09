@@ -1,7 +1,7 @@
-// An endpoint URL can carry a credential: Blockfrost's endpoints take the
-// project token as `?project_id=<token>`. Every URL the SDK prints or saves
-// goes through `displayUrl`, which hides the whole query and any user name
-// and password in the URL.
+// An endpoint URL can carry a credential, such as a token in its query
+// (`?project_id=<token>`). Every URL the SDK prints or saves goes through
+// `displayUrl`, which hides the whole query and any user name and password
+// in the URL.
 
 const HIDDEN = '***';
 

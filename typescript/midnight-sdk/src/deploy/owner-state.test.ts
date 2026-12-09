@@ -120,10 +120,10 @@ describe('midnightStateDir', () => {
 
   it('is a folder per chain in the home directory, or MIDNIGHT_STATE_DIR when set', () => {
     delete process.env.MIDNIGHT_STATE_DIR;
-    expect(midnightStateDir('midnightpreview')).to.equal(
-      path.join(os.homedir(), '.hyperlane-midnight', 'midnightpreview'),
+    expect(midnightStateDir('midnightpreprod')).to.equal(
+      path.join(os.homedir(), '.hyperlane-midnight', 'midnightpreprod'),
     );
     process.env.MIDNIGHT_STATE_DIR = '/tmp/elsewhere';
-    expect(midnightStateDir('midnightpreview')).to.equal('/tmp/elsewhere');
+    expect(midnightStateDir('midnightpreprod')).to.equal('/tmp/elsewhere');
   });
 });

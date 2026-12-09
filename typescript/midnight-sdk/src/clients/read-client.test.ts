@@ -7,17 +7,15 @@ describe('indexerWsUrl', () => {
     expect(indexerWsUrl('http://127.0.0.1:8088/api/v3/graphql')).to.equal(
       'ws://127.0.0.1:8088/api/v3/graphql/ws',
     );
-    expect(
-      indexerWsUrl('https://indexer.preview.midnight.network/api/v4/graphql'),
-    ).to.equal('wss://indexer.preview.midnight.network/api/v4/graphql/ws');
+    expect(indexerWsUrl('https://indexer.example/api/v4/graphql')).to.equal(
+      'wss://indexer.example/api/v4/graphql/ws',
+    );
   });
 
-  // Blockfrost takes its project token in the query.
+  // An endpoint can take a token in its query.
   it('keeps a token in the query', () => {
     expect(
-      indexerWsUrl(
-        'https://midnight-preprod.blockfrost.io/api/v0?project_id=abc',
-      ),
-    ).to.equal('wss://midnight-preprod.blockfrost.io/api/v0/ws?project_id=abc');
+      indexerWsUrl('https://indexer.example/api/v0?project_id=abc'),
+    ).to.equal('wss://indexer.example/api/v0/ws?project_id=abc');
   });
 });

@@ -7,7 +7,7 @@ import { FailFallible } from '@midnight-ntwrk/midnight-js-types';
 // Where a call fits the part of a transaction the node runs before taking it,
 // as on a local devnet with raised limits, the node refuses it: on submit with
 // error 104 when the first is already in a block, or by dropping it from its
-// pool when both were waiting there. Where it does not fit, as on preview,
+// pool when both were waiting there. Where it does not fit, as on preprod,
 // the call rides in the part that can fail after the fee is taken, and the
 // chain records the transaction as failed: its fee is spent, and the call and
 // the NIGHT sent with it move nothing.

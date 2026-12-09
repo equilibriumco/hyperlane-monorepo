@@ -1,7 +1,6 @@
-//! An endpoint URL can carry a credential: Blockfrost's endpoints take the
-//! project token as `?project_id=<token>`. Every URL this crate puts in an
-//! error or a log goes through here, with its query and any user name and
-//! password hidden.
+//! An endpoint URL can carry a credential, such as a token in its query
+//! (`?project_id=<token>`). Every URL this crate puts in an error or a log
+//! goes through here, with its query and any user name and password hidden.
 
 use url::Url;
 
@@ -68,38 +67,32 @@ mod tests {
     #[test]
     fn display_url_hides_the_query_and_credentials() {
         let url = Url::parse(&format!(
-            "https://midnight-preprod.blockfrost.io/api/v0?project_id={TOKEN}&a=1"
+            "https://indexer.example/api/v0?project_id={TOKEN}&a=1"
         ))
         .unwrap();
-        assert_eq!(
-            display_url(&url),
-            "https://midnight-preprod.blockfrost.io/api/v0?***"
-        );
+        assert_eq!(display_url(&url), "https://indexer.example/api/v0?***");
         let url = Url::parse("https://user:secret@node.test/rpc").unwrap();
         assert_eq!(display_url(&url), "https://***:***@node.test/rpc");
     }
 
     #[test]
     fn display_url_leaves_a_url_with_nothing_to_hide() {
-        let url = Url::parse("https://indexer.preview.midnight.network/api/v4/graphql").unwrap();
-        assert_eq!(
-            display_url(&url),
-            "https://indexer.preview.midnight.network/api/v4/graphql"
-        );
+        let url = Url::parse("https://indexer.example/api/v4/graphql").unwrap();
+        assert_eq!(display_url(&url), "https://indexer.example/api/v4/graphql");
     }
 
     #[test]
     fn hide_urls_hides_every_url_in_a_text_and_keeps_the_rest() {
         let text = format!(
-            "disconnected from wss://rpc.midnight-preprod.blockfrost.io?project_id={TOKEN}: 1006:: \
-             Abnormal Closure; indexer \"https://midnight-preprod.blockfrost.io/api/v0?project_id={TOKEN}\"."
+            "disconnected from wss://node.example?project_id={TOKEN}: 1006:: \
+             Abnormal Closure; indexer \"https://indexer.example/api/v0?project_id={TOKEN}\"."
         );
         let hidden = hide_urls(&text);
         assert!(!hidden.contains(TOKEN));
         assert_eq!(
             hidden,
-            "disconnected from wss://rpc.midnight-preprod.blockfrost.io/?***: 1006:: \
-             Abnormal Closure; indexer \"https://midnight-preprod.blockfrost.io/api/v0?***\"."
+            "disconnected from wss://node.example/?***: 1006:: \
+             Abnormal Closure; indexer \"https://indexer.example/api/v0?***\"."
         );
     }
 

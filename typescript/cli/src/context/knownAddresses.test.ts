@@ -385,7 +385,7 @@ describe('knownAddressesMiddleware', () => {
     }
 
     it('stops a command, since that chain would go unchecked', async () => {
-      for (const network of ['preview', undefined]) {
+      for (const network of ['preprod', undefined]) {
         let error: Error | undefined;
         try {
           await knownAddressesMiddleware(withOther(network));
@@ -422,7 +422,7 @@ describe('knownAddressesMiddleware', () => {
     });
 
     it('stops a command on any Midnight network but a local devnet', async () => {
-      for (const network of ['preview', undefined]) {
+      for (const network of ['preprod', undefined]) {
         let error: Error | undefined;
         try {
           await knownAddressesMiddleware(argv(on(network)));
@@ -442,7 +442,7 @@ describe('knownAddressesMiddleware', () => {
     });
 
     it('lets a deploy through, since its addresses do not exist yet', async () => {
-      const deploy = { ...argv(on('preview')), _: ['core', 'deploy'] };
+      const deploy = { ...argv(on('preprod')), _: ['core', 'deploy'] };
       expect(await knownAddressesMiddleware(deploy)).to.equal(undefined);
     });
   });

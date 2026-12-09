@@ -106,8 +106,8 @@ describe('WalletStateFile', () => {
       ['missing a part', { wallet: { shielded: 'x' } }, 'is unreadable'],
       [
         'for another network',
-        { networkId: 'preview' },
-        'is for network preview',
+        { networkId: 'preprod' },
+        'is for network preprod',
       ],
       [
         'from another indexer',
@@ -169,7 +169,7 @@ describe('WalletStateFile', () => {
     }
 
     it('saves over a state it passed over, as a new line of saves', async () => {
-      await savedEarlier({ networkId: 'preview' });
+      await savedEarlier({ networkId: 'preprod' });
       const before = savedFile();
       const state = await WalletStateFile.open(options());
       await state.save(reads(LATER));

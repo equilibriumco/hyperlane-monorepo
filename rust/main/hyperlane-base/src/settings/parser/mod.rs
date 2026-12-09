@@ -934,8 +934,8 @@ mod midnight_tests {
         assert_eq!(connection(&val).network_id, None);
         assert!(!connection(&val).is_local_devnet());
 
-        val["midnightNetworkId"] = json!("preview");
-        assert_eq!(connection(&val).network_id.as_deref(), Some("preview"));
+        val["midnightNetworkId"] = json!("preprod");
+        assert_eq!(connection(&val).network_id.as_deref(), Some("preprod"));
         assert!(!connection(&val).is_local_devnet());
 
         val["midnightNetworkId"] = json!("undeployed");
