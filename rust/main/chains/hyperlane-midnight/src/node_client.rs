@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 use url::Url;
 
+use crate::display_url::{display_url, hide_urls};
 use crate::HyperlaneMidnightError;
 
 /// Budget for one read, connection and every call included.
@@ -101,7 +102,7 @@ impl MidnightNodeClient {
             .map_err(|_| {
                 HyperlaneMidnightError::NodeRpc(format!(
                     "{} did not answer within {}s",
-                    self.url,
+                    display_url(&self.url),
                     NODE_RPC_TIMEOUT.as_secs()
                 ))
             })??;
@@ -121,9 +122,13 @@ impl MidnightNodeClient {
     ) -> Result<Option<(u64, String)>, HyperlaneMidnightError> {
         let read = match self.url.scheme() {
             "ws" | "wss" => {
-                let ws = Ws::connect(self.url.as_str())
-                    .await
-                    .map_err(|e| HyperlaneMidnightError::NodeRpc(format!("{}: {e}", self.url)))?;
+                let ws = Ws::connect(self.url.as_str()).await.map_err(|e| {
+                    HyperlaneMidnightError::NodeRpc(format!(
+                        "{}: {}",
+                        display_url(&self.url),
+                        hide_urls(&e.to_string())
+                    ))
+                })?;
                 finalized_state_hex(&ws, address, blocks).await
             }
             "http" | "https" => {
@@ -133,12 +138,16 @@ impl MidnightNodeClient {
             scheme => {
                 return Err(HyperlaneMidnightError::NodeRpc(format!(
                     "{}: unsupported scheme {scheme}, expected http(s) or ws(s)",
-                    self.url
+                    display_url(&self.url)
                 )))
             }
         };
         read.map_err(|(method, e)| {
-            HyperlaneMidnightError::NodeRpc(format!("{}: {method}: {e}", self.url))
+            HyperlaneMidnightError::NodeRpc(format!(
+                "{}: {method}: {}",
+                display_url(&self.url),
+                hide_urls(&e.to_string())
+            ))
         })
     }
 }
@@ -248,6 +257,27 @@ mod tests {
             err.to_string().contains("unsupported scheme ftp"),
             "names the scheme: {err}"
         );
+    }
+
+    // Nothing listens on port 9, so each transport fails to connect.
+    #[tokio::test]
+    async fn names_the_node_without_its_token() {
+        for url in [
+            "http://127.0.0.1:9/?project_id=preprodSecret1",
+            "ws://127.0.0.1:9/?project_id=preprodSecret1",
+        ] {
+            let client = MidnightNodeClient::new(Url::parse(url).unwrap());
+            let err = client
+                .finalized_contract_state("00", 0..=0)
+                .await
+                .expect_err("nothing answers on port 9");
+            let shown = format!("{err:?}");
+            assert!(!shown.contains("preprodSecret1"), "token in: {shown}");
+            assert!(
+                shown.contains("127.0.0.1:9/?***"),
+                "names the node: {shown}"
+            );
+        }
     }
 
     /// Live read through both transports, against the devnet. The URL may be

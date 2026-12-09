@@ -32,8 +32,20 @@ export function resolveEndpoints(
     indexerGraphqlUrl,
     `no gatewayUrls (indexer GraphQL endpoint) in chain metadata for ${metadata.name}`,
   );
-  const indexerWsUrl = `${indexerGraphqlUrl.replace(/^http/, 'ws')}/ws`;
-  return { nodeUrl, indexerGraphqlUrl, indexerWsUrl };
+  return {
+    nodeUrl,
+    indexerGraphqlUrl,
+    indexerWsUrl: indexerWsUrl(indexerGraphqlUrl),
+  };
+}
+
+// The indexer serves its subscriptions at the same path plus `/ws`. The URL
+// is parsed, so a token in its query stays in the query.
+export function indexerWsUrl(indexer: string): string {
+  const url = new URL(indexer);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/ws`;
+  return url.toString();
 }
 
 export class MidnightReadClient {

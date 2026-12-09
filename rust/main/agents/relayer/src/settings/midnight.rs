@@ -496,7 +496,7 @@ mod test {
     #[test]
     fn a_token_has_to_give_nights_message_amounts() {
         let one = U256::one();
-        // The preview route: an 18 decimal synthetic with no scale.
+        // An 18 decimal synthetic with no scale.
         assert!(token_matches_night(NIGHT_6_ON_18, 18, one, one));
         // A 6 decimal token scaled up by 1e12, or a 24 decimal one scaled down.
         assert!(token_matches_night(NIGHT_6_ON_18, 6, U256::exp10(12), one));
@@ -536,7 +536,7 @@ mod test {
     }
 
     #[test]
-    fn prices_the_preview_rates_inside_the_window() {
+    fn prices_the_sepolia_route_rates_inside_the_window() {
         // Midnight IGP for Sepolia: 150,000 gas at 3e8, rate 850, in NIGHT.
         let midnight = gas(150_000, 300_000_000, 850);
         assert_eq!(reference_price(midnight), Some(U256::from(3_825_000)));

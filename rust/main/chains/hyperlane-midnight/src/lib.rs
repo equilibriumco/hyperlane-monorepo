@@ -10,6 +10,7 @@
 pub mod application;
 mod config;
 mod dispatch_log;
+mod display_url;
 mod error;
 mod events;
 mod indexer;

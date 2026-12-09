@@ -90,18 +90,18 @@ describe('Midnight IGP writer', () => {
       }
     });
 
-    it('takes the preview rates and refuses a rate at the wrong scale', async () => {
-      // The preview IGP's rates for Sepolia: 3.825 NIGHT for the reference.
-      const preview = { gasPrice: '300000000', tokenExchangeRate: '850' };
+    it('takes Sepolia rates inside the window and refuses a rate at the wrong scale', async () => {
+      // Rates for Sepolia that price the reference at 3.825 NIGHT.
+      const rates = { gasPrice: '300000000', tokenExchangeRate: '850' };
       expect(
         await writer.update(
-          deployed(igpConfig({ oracleConfig: { [SEPOLIA]: preview } })),
+          deployed(igpConfig({ oracleConfig: { [SEPOLIA]: rates } })),
         ),
       ).to.have.length(1);
 
       // A rate 1e10 too high, and rates that price the delivery at nothing.
       for (const oracle of [
-        { ...preview, tokenExchangeRate: '8500000000000' },
+        { ...rates, tokenExchangeRate: '8500000000000' },
         { gasPrice: '1', tokenExchangeRate: '1' },
       ]) {
         expect(

@@ -116,9 +116,9 @@ describe('resolveChains — warp midnight key commands', () => {
       expect(
         await resolveChains({
           _: ['warp', 'midnight', command],
-          chain: 'midnightpreview',
+          chain: 'midnightpreprod',
         }),
-      ).to.deep.equal(['midnightpreview']);
+      ).to.deep.equal(['midnightpreprod']);
     }
   });
 });

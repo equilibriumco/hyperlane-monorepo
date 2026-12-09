@@ -168,14 +168,14 @@ the node runs before taking it. When the first is already in a block, the
 node refuses the second on submit with `Custom error: 104`. It never left the
 node, so it spent no NIGHT and no fee.
 
-On preview the call does not fit that part. It rides in the part that can
+On preprod the call does not fit that part. It rides in the part that can
 fail after the fee is taken, and the node does not run that part first. The
 second transaction lands and the chain records it as failed: its fee is spent,
 and the call and the NIGHT sent with it move nothing.
 
 The SDK, and so `warp send`, builds a transfer or gas payment that ended
 either way again once the indexer serves the new state, and sends it again,
-up to four sends in all. Each resend is a new proof, and on preview a new
+up to four sends in all. Each resend is a new proof, and on preprod a new
 fee, and prints one of these lines:
 
 ```text
@@ -190,7 +190,7 @@ send's error.
 When both were waiting in the node's pool on raised limits, the node drops one
 with `TransactionInvalidError` and no reason. Other nodes may already have it,
 and a fork can still put it in a block, so the SDK does not send it again:
-check that it did not land before sending it again. On preview two sent in the
+check that it did not land before sending it again. On preprod two sent in the
 same moment both land in one block, and the one recorded as failed is sent
 again like any other. A gas payment that follows a transfer still gets the
 SDK's usual retry, which first checks whether a payment landed.

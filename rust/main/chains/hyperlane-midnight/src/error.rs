@@ -69,9 +69,9 @@ pub enum HyperlaneMidnightError {
     #[error("indexer GraphQL error: {0}")]
     IndexerGraphql(String),
 
-    /// HTTP transport failure talking to the indexer.
+    /// HTTP transport failure talking to the indexer, without the URL.
     #[error("indexer HTTP error: {0}")]
-    IndexerHttp(#[from] reqwest::Error),
+    IndexerHttp(reqwest::Error),
 
     /// JSON failure in the indexer client path.
     #[error("indexer JSON error: {0}")]
@@ -100,6 +100,13 @@ pub enum HyperlaneMidnightError {
     /// Catch-all.
     #[error("{0}")]
     Other(String),
+}
+
+// reqwest names the URL in its errors, and an indexer URL can carry a token.
+impl From<reqwest::Error> for HyperlaneMidnightError {
+    fn from(err: reqwest::Error) -> Self {
+        Self::IndexerHttp(err.without_url())
+    }
 }
 
 impl From<HyperlaneMidnightError> for ChainCommunicationError {

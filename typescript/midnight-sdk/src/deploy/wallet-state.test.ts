@@ -106,8 +106,8 @@ describe('WalletStateFile', () => {
       ['missing a part', { wallet: { shielded: 'x' } }, 'is unreadable'],
       [
         'for another network',
-        { networkId: 'preview' },
-        'is for network preview',
+        { networkId: 'preprod' },
+        'is for network preprod',
       ],
       [
         'from another indexer',
@@ -169,7 +169,7 @@ describe('WalletStateFile', () => {
     }
 
     it('saves over a state it passed over, as a new line of saves', async () => {
-      await savedEarlier({ networkId: 'preview' });
+      await savedEarlier({ networkId: 'preprod' });
       const before = savedFile();
       const state = await WalletStateFile.open(options());
       await state.save(reads(LATER));
@@ -230,6 +230,17 @@ describe('WalletStateFile', () => {
         block: { height: 10, hash: 'hash-10' },
         wallet: WALLET,
       });
+    });
+
+    it('saves the indexer without its token, and the next command starts from it', async () => {
+      const indexer = `${INDEXER}?project_id=preprodSecret1`;
+      const state = await WalletStateFile.open(options({ indexer }));
+      await state.save(reads(WALLET));
+      const text = fs.readFileSync(file(), 'utf8');
+      expect(text).not.to.contain('preprodSecret1');
+      expect(JSON.parse(text).indexer).to.equal(`${INDEXER}?***`);
+      const next = await WalletStateFile.open(options({ indexer }));
+      expect(next.saved).to.deep.equal(WALLET);
     });
 
     it('keeps the last save whole when a save fails', async () => {

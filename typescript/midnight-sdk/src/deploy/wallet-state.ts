@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { displayUrl, scrubUrls } from '../utils/display-url.js';
+
 // Raised when the file's shape changes, so that older files are synced over.
 const FORMAT = 1;
 
@@ -42,7 +44,7 @@ export class WalletPartError extends Error {
 }
 
 function reason(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return scrubUrls(err instanceof Error ? err.message : String(err));
 }
 
 // Every link of an error's cause chain as text. A failure the wallet SDK
@@ -88,6 +90,7 @@ interface StateFile {
   // command can tell the saves that grew from the state it started from.
   lineage: string;
   networkId: string;
+  // As displayUrl shows it, so no token reaches the file.
   indexer: string;
   // The indexer's latest block, read after the state. The state holds nothing
   // later, so while the indexer still has this block the state matches it.
@@ -204,8 +207,8 @@ export class WalletStateFile {
     if (state.networkId !== options.networkId) {
       return notUsed(`is for network ${state.networkId}`);
     }
-    if (state.indexer !== options.indexer) {
-      return notUsed(`was saved from indexer ${state.indexer}`);
+    if (displayUrl(state.indexer) !== displayUrl(options.indexer)) {
+      return notUsed(`was saved from indexer ${displayUrl(state.indexer)}`);
     }
     let block: IndexedBlock | null;
     try {
@@ -262,13 +265,15 @@ export class WalletStateFile {
       const wallet = await read();
       const block = await this.options.block();
       if (block === null) {
-        throw new Error(`indexer ${this.options.indexer} has no block yet`);
+        throw new Error(
+          `indexer ${displayUrl(this.options.indexer)} has no block yet`,
+        );
       }
       const body: StateFile = {
         format: FORMAT,
         lineage: this.lineage,
         networkId: this.options.networkId,
-        indexer: this.options.indexer,
+        indexer: displayUrl(this.options.indexer),
         block,
         wallet,
       };

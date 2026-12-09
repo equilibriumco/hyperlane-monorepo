@@ -8,6 +8,7 @@ use tokio::process::{Child, Command};
 
 use hyperlane_core::{ChainResult, HyperlaneMessage, H160, H256, H512, U256};
 
+use crate::display_url::hide_urls;
 use crate::HyperlaneMidnightError;
 
 const DELIVERED_TIMEOUT: Duration = Duration::from_secs(30);
@@ -102,6 +103,16 @@ pub struct SubmitError {
     pub message: String,
 }
 
+// The sidecar hides URLs in its messages; this holds to that for any sidecar.
+impl From<SubmitError> for HyperlaneMidnightError {
+    fn from(error: SubmitError) -> Self {
+        Self::SubmitterReported {
+            kind: error.kind,
+            message: hide_urls(&error.message),
+        }
+    }
+}
+
 /// JSON payload for the `balance` op. The sidecar reads its own wallet;
 /// `address`, when set, must match that wallet's Bech32m unshielded address.
 #[derive(Debug, Serialize)]
@@ -152,11 +163,7 @@ pub async fn query_wallet_balance(
         })?;
 
     if let Some(error) = response.error {
-        return Err(HyperlaneMidnightError::SubmitterReported {
-            kind: error.kind,
-            message: error.message,
-        }
-        .into());
+        return Err(HyperlaneMidnightError::from(error).into());
     }
 
     let malformed = |what: &str| HyperlaneMidnightError::SubmitterMalformed {
@@ -261,11 +268,7 @@ pub async fn submit_handle(
         })?;
 
     if let Some(error) = response.error {
-        return Err(HyperlaneMidnightError::SubmitterReported {
-            kind: error.kind,
-            message: error.message,
-        }
-        .into());
+        return Err(HyperlaneMidnightError::from(error).into());
     }
 
     let tx_hash = response
@@ -308,11 +311,14 @@ fn parse_tx_hash(hex_input: &str, raw: &str) -> Result<H512, HyperlaneMidnightEr
     Ok(H512::from(buf))
 }
 
+/// The sidecar's output as an error carries it: URLs hidden, then cut to at
+/// most `max` bytes.
 fn truncate(s: &str, max: usize) -> String {
-    if s.len() <= max {
-        s.to_string()
+    let shown = hide_urls(s);
+    if shown.len() <= max {
+        shown
     } else {
-        let mut out = s[..max].to_string();
+        let mut out = shown[..shown.floor_char_boundary(max)].to_string();
         out.push_str("…[truncated]");
         out
     }
@@ -361,11 +367,7 @@ pub async fn query_delivered(
         })?;
 
     if let Some(error) = response.error {
-        return Err(HyperlaneMidnightError::SubmitterReported {
-            kind: error.kind,
-            message: error.message,
-        }
-        .into());
+        return Err(HyperlaneMidnightError::from(error).into());
     }
 
     response
@@ -455,11 +457,7 @@ pub async fn announce_tx(
         })?;
 
     if let Some(error) = response.error {
-        return Err(HyperlaneMidnightError::SubmitterReported {
-            kind: error.kind,
-            message: error.message,
-        }
-        .into());
+        return Err(HyperlaneMidnightError::from(error).into());
     }
 
     let tx_hash = response
@@ -523,11 +521,7 @@ pub async fn query_storage_locations(
         })?;
 
     if let Some(error) = response.error {
-        return Err(HyperlaneMidnightError::SubmitterReported {
-            kind: error.kind,
-            message: error.message,
-        }
-        .into());
+        return Err(HyperlaneMidnightError::from(error).into());
     }
 
     let locations =
@@ -652,7 +646,7 @@ async fn run_submitter<R: Serialize>(
     if !output.status.success() {
         return Err(HyperlaneMidnightError::SubmitterFailed {
             status: output.status.code().unwrap_or(-1),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            stderr: hide_urls(&String::from_utf8_lossy(&output.stderr)),
         }
         .into());
     }
@@ -728,11 +722,7 @@ pub async fn dry_run_handle(
         })?;
 
     if let Some(error) = response.error {
-        return Err(HyperlaneMidnightError::SubmitterReported {
-            kind: error.kind,
-            message: error.message,
-        }
-        .into());
+        return Err(HyperlaneMidnightError::from(error).into());
     }
 
     if response.ok == Some(true) {
@@ -788,6 +778,13 @@ mod tests {
 
         let https = url::Url::parse("https://indexer.example/graphql").unwrap();
         assert_eq!(derive_ws_url(&https), "wss://indexer.example/graphql/ws");
+
+        // An endpoint can take a token in its query.
+        let token = url::Url::parse("https://indexer.example/api/v0?project_id=abc").unwrap();
+        assert_eq!(
+            derive_ws_url(&token),
+            "wss://indexer.example/api/v0/ws?project_id=abc"
+        );
     }
 
     #[test]
@@ -971,6 +968,45 @@ mod tests {
         assert!(
             display.contains("bad version"),
             "unexpected error: {display}"
+        );
+    }
+
+    // What the agent keeps from a sidecar shows no endpoint token, wherever
+    // the sidecar put it.
+    #[tokio::test]
+    async fn sidecar_output_shows_no_url_token() {
+        let token = "preprodSecret1";
+        let msg = sample_message();
+
+        let stub = StubSubmitter::always_returns(
+            "{\"error\":{\"kind\":\"rpcUnreachable\",\"message\":\"indexer https://i.test/api?project_id=preprodSecret1 cannot be reached\"}}",
+        );
+        let mut ctx = ctx();
+        ctx.binary_path = stub.binary_path().to_owned();
+        let request = build_dry_run_request(H256::zero(), &ctx, &msg, metadata(), false);
+        let err = format!("{:?}", dry_run_handle(&ctx, &request).await.unwrap_err());
+        assert!(!err.contains(token), "token in: {err}");
+        assert!(
+            err.contains("https://i.test/api?***"),
+            "unexpected error: {err}"
+        );
+
+        let stub =
+            StubSubmitter::always_returns("not json https://i.test/api?project_id=preprodSecret1");
+        ctx.binary_path = stub.binary_path().to_owned();
+        let err = format!("{:?}", dry_run_handle(&ctx, &request).await.unwrap_err());
+        assert!(!err.contains(token), "token in: {err}");
+
+        ctx.binary_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/failing-submitter.sh"
+        )
+        .to_owned();
+        let err = format!("{:?}", dry_run_handle(&ctx, &request).await.unwrap_err());
+        assert!(!err.contains(token), "token in: {err}");
+        assert!(
+            err.contains("wss://rpc.test/?***"),
+            "unexpected error: {err}"
         );
     }
 

@@ -544,7 +544,7 @@ mod test {
     #[cfg(feature = "midnight")]
     #[test]
     fn unset_setting_fails_off_the_local_devnet() {
-        for network in [Some("preview"), None] {
+        for network in [Some("preprod"), None] {
             let error = parse_settings(august_chains_on(network), None)
                 .check_known_addresses()
                 .unwrap_err()
@@ -563,7 +563,7 @@ mod test {
     fn fails_when_the_list_is_for_another_midnight_chain() {
         let mut list = known_list();
         list["midnight"]["chainName"] = json!("midnight2");
-        let error = check(august_chains_on(Some("preview")), &list)
+        let error = check(august_chains_on(Some("preprod")), &list)
             .unwrap_err()
             .to_string();
         assert_eq!(
@@ -578,7 +578,7 @@ mod test {
     #[test]
     fn passes_off_the_local_devnet_with_its_list() {
         check(
-            august_chains_on(Some("preview")),
+            august_chains_on(Some("preprod")),
             &list_with_deploy_blocks(100, 100),
         )
         .unwrap();
@@ -599,9 +599,9 @@ mod test {
             .as_object_mut()
             .unwrap()
             .remove("midnightDeployBlock");
-        let mut validator_chains = august_chains_on(Some("preview"));
+        let mut validator_chains = august_chains_on(Some("preprod"));
         validator_chains.as_object_mut().unwrap().remove("test4");
-        for chains in [august_chains_on(Some("preview")), validator_chains.clone()] {
+        for chains in [august_chains_on(Some("preprod")), validator_chains.clone()] {
             let error = check(chains, &list).unwrap_err().to_string();
             assert_eq!(
                 error,
@@ -610,7 +610,7 @@ mod test {
         }
 
         let error = check(
-            august_chains_on(Some("preview")),
+            august_chains_on(Some("preprod")),
             &list_with_midnight_deploy_block(100),
         )
         .unwrap_err()

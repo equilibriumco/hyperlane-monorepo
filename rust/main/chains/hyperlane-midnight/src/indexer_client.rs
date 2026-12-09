@@ -9,6 +9,7 @@ use hyperlane_core::{ChainResult, U256};
 
 use hyperlane_core::H256;
 
+use crate::display_url::hide_urls;
 use crate::state_decode::{decode_ism_state, IsmState};
 use crate::HyperlaneMidnightError;
 
@@ -350,7 +351,7 @@ impl MidnightIndexerClient {
         if !status.is_success() {
             return Err(HyperlaneMidnightError::IndexerGraphql(format!(
                 "HTTP {status}: {}",
-                String::from_utf8_lossy(&bytes)
+                hide_urls(&String::from_utf8_lossy(&bytes))
             )));
         }
 
@@ -808,6 +809,20 @@ mod tests {
         assert_eq!(details.block.timestamp_ms, 1_700_000_000_000);
         assert_eq!(details.status, Some(TxStatus::Success));
         assert_eq!(details.fee_specks, Some(hyperlane_core::U256::from(123456)));
+    }
+
+    // Nothing listens on port 9. reqwest names the URL in its errors.
+    #[tokio::test]
+    async fn an_unreachable_indexer_error_shows_no_token() {
+        let client = MidnightIndexerClient::new(
+            Url::parse("http://127.0.0.1:9/graphql?project_id=preprodSecret1").unwrap(),
+        );
+        let err = client
+            .latest_block_height()
+            .await
+            .expect_err("nothing answers on port 9");
+        let shown = format!("{err} {err:?}");
+        assert!(!shown.contains("preprodSecret1"), "token in: {shown}");
     }
 
     /// Live check that the `contractAction` query and the native decode work
